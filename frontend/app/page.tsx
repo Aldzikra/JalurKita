@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { Highlights } from "@/components/Highlights";
+import { CountUp, Reveal } from "@/components/Motion";
+import { RecentReports } from "@/components/RecentReports";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { useDemo } from "@/components/DemoProvider";
 import {
@@ -9,8 +11,8 @@ import {
   LOCKED_BADGE,
   MY_REPORTS,
   NEW_REPORT,
-  STATS,
 } from "@/lib/data";
+import { useApi, type Statistik } from "@/lib/api";
 import {
   formatNumber,
   levelFor,
@@ -25,7 +27,8 @@ export default function HomePage() {
 }
 
 function GuestHome() {
-  const { extraReports } = useDemo();
+  const { data: st, error } = useApi<Statistik>("/stats", 30_000);
+  const persenSelesai = st && st.total ? Math.round((st.selesai / st.total) * 100) : 0;
 
   return (
     <>
@@ -48,29 +51,42 @@ function GuestHome() {
           </div>
         </div>
 
-        <div className="statbox">
+        <Reveal className="statbox" delay={150}>
           <div>
-            <div className="stat-value">{formatNumber(STATS.totalReports + extraReports)}</div>
+            <div className="stat-value">
+              <CountUp value={st?.total ?? 0} />
+            </div>
             <div className="stat-label">Laporan terkumpul</div>
           </div>
           <div>
-            <div className="stat-value">91%</div>
+            <div className="stat-value">
+              <CountUp value={persenSelesai} suffix="%" />
+            </div>
             <div className="stat-label">Berhasil dianalisis</div>
           </div>
           <div>
-            <div className="stat-value danger">{STATS.highRisk}</div>
-            <div className="stat-label">Trotoar tidak aman</div>
+            <div className="stat-value danger">
+              <CountUp value={st?.merah ?? 0} />
+            </div>
+            <div className="stat-label">Ruas tidak aman</div>
           </div>
           <div className="stat-bar" aria-hidden="true">
-            <span style={{ flex: 5, background: "#4CAF50" }} />
-            <span style={{ flex: 3, background: "#FB8C00" }} />
-            <span style={{ flex: 2, background: "#E53935" }} />
+            <span style={{ flex: st?.hijau ?? 0, background: "#4CAF50" }} />
+            <span style={{ flex: st?.kuning ?? 0, background: "#FB8C00" }} />
+            <span style={{ flex: st?.merah ?? 0, background: "#E53935" }} />
           </div>
-          <div className="stat-note">Data contoh untuk prototipe</div>
-        </div>
+          <div className="stat-note">
+            {error
+              ? "Server tidak terjangkau"
+              : st
+                ? `${formatNumber(st.ruas_diaudit)} ruas diaudit · profil kursi roda`
+                : "Memuat data…"}
+          </div>
+        </Reveal>
       </section>
 
       <Highlights />
+      <RecentReports />
     </>
   );
 }
@@ -197,6 +213,7 @@ function UserHome() {
       </div>
 
       <Highlights />
+      <RecentReports />
     </>
   );
 }

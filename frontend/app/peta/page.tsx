@@ -4,27 +4,11 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import type { GeoJSONSource, Map as MlMap } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { ScoreBadge } from "@/components/ScoreBadge";
+import { API, KELAS_LABEL, namaRuas, type DetailRuas } from "@/lib/api";
 import { PROFIL_LABEL, type Profil } from "@/lib/data";
 
-// API dilewatkan lewat rewrite /api → backend (next.config.ts), jadi tanpa CORS
-const API = "/api/v1";
 const PUSAT: [number, number] = [107.6098, -6.9147]; // Bandung
 const ZOOM_MIN_DATA = 13;
-const KELAS_LABEL: Record<string, string> = {
-  motor_parkir: "Motor parkir",
-  pkl: "PKL",
-  lubang_rusak: "Lubang / paving rusak",
-  guiding_block: "Guiding block",
-  lebar_sempit: "Lebar bebas sempit",
-};
-
-type DetailRuas = {
-  segment_id: number;
-  kota: string;
-  panjang_m: number;
-  skor: { profil: Profil; skor: number; kategori: string; dihitung_pada: string }[];
-  temuan: { kelas: string; jumlah: number }[];
-};
 
 export default function MapPage() {
   const wadah = useRef<HTMLDivElement>(null);
@@ -171,13 +155,13 @@ export default function MapPage() {
             </button>
           ))}
 
-          <div className="card">
+          <div className="card map-detail" key={detail?.segment_id ?? "kosong"}>
             {!detail ? (
               <div className="map-detail-note">Klik ruas di peta untuk melihat skor dan temuan.</div>
             ) : (
               <>
-                <div className="map-detail-name">
-                  Ruas #{detail.segment_id}{" "}
+                <div className="map-detail-name" key={detail.segment_id}>
+                  {namaRuas(detail)}{" "}
                   {skorProfil && <ScoreBadge score={Math.round(skorProfil.skor)} />}
                 </div>
                 <div className="map-detail-meta">

@@ -160,7 +160,8 @@ def proses_laporan(report_id: str, storage_path: str) -> dict:
             if segment_id is not None:  # tanpa temuan pun ruas dianggap sudah diaudit
                 hitung_ulang_skor(conn, segment_id)
             conn.execute(
-                "UPDATE reports SET status = 'done' WHERE id = %s", (report_id,)
+                "UPDATE reports SET status = 'done', segment_id = %s WHERE id = %s",
+                (segment_id, report_id),
             )
     except Exception:
         _status(report_id, "failed")

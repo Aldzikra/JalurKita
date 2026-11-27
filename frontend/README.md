@@ -25,17 +25,24 @@ npm run typecheck  # cek TypeScript
 | `/statistik` | Dashboard pemerintah: metrik, grafik 7 hari, ruas paling tidak aman |
 | `/masuk` | Form masuk demo + toggle tampil di sorotan |
 
-## Data dan state demo
+## Data
 
-- Data contoh ada di `lib/data.ts` (ruas, skor per profil, peringkat, laporan, temuan).
-- State demo (pengguna, poin, jumlah laporan, lencana) ada di
-  `components/DemoProvider.tsx` dan disimpan di `localStorage` dengan kunci
-  `jalurkita-demo-v1`.
-- Alur yang bisa dicoba: `/unggah` → **Pakai foto demo** → tunggu 1,6 detik →
-  **Kirim ke peta** → poin dan statistik bertambah. Masuk lewat `/masuk` dengan email
-  apa pun dan nama panggilan `rina_jalan` untuk melihat beranda pengguna.
-- Untuk mengulang demo dari awal, hapus kunci `jalurkita-demo-v1` di localStorage
-  atau klik **Keluar** di beranda pengguna.
+- Beranda (statistik, **Sorotan**, **Laporan terbaru**), `/statistik`, `/peta`, dan `/unggah`
+  memakai API backend lewat `lib/api.ts` (`/api/*` → `API_URL`). Sorotan dan laporan
+  terbaru dimuat ulang tiap 15–30 detik.
+- `/unggah` benar-benar mengirim foto + GPS ke `POST /v1/reports`, lalu menunggu hasil AI
+  (`GET /v1/jobs/{id}`). Bila izin lokasi ditolak, koordinat bisa diisi manual.
+- Foto di kartu diambil dari `GET /v1/reports/{id}/foto` (hanya versi buram).
+- **Masih demo** karena auth (T12) belum ada: pengguna, poin, lencana, papan peringkat,
+  dan "Laporan terbaru saya" (`lib/data.ts`, `components/DemoProvider.tsx`, localStorage
+  `jalurkita-demo-v1`).
+
+## Motion
+
+Tanpa library: `components/Motion.tsx` (`Reveal` muncul saat di-scroll, `CountUp` angka
+berjalan) + keyframes di `globals.css`. Semua animasi dimatikan untuk
+`prefers-reduced-motion`. Di layar ≤ 640 px, kelas `.carousel` membuat Sorotan dan
+Laporan terbaru bisa digeser ke samping (scroll-snap).
 
 ## Struktur
 

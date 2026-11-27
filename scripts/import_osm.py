@@ -14,13 +14,16 @@ import psycopg
 
 
 def baris_ruas(edges, kota: str) -> list[tuple]:
-    """GeoDataFrame edges osmnx → (osm_way_id, kota, wkt, panjang_m)."""
+    """GeoDataFrame edges osmnx → (osm_way_id, kota, wkt, panjang_m, nama)."""
     rows = []
     for e in edges.itertuples():
         osmid = (
             e.osmid[0] if isinstance(e.osmid, list) else e.osmid
         )  # edge hasil simplifikasi bisa gabungan way
-        rows.append((int(osmid), kota, e.geometry.wkt, float(e.length)))
+        nama = getattr(e, "name", None)
+        nama = nama[0] if isinstance(nama, list) else nama
+        nama = nama if isinstance(nama, str) else None  # NaN untuk way tanpa nama
+        rows.append((int(osmid), kota, e.geometry.wkt, float(e.length), nama))
     return rows
 
 
@@ -55,8 +58,8 @@ def main() -> None:
             )
         with conn.cursor() as cur:
             cur.executemany(
-                "INSERT INTO segments (osm_way_id, kota, geom, panjang_m) "
-                "VALUES (%s, %s, ST_GeomFromText(%s, 4326), %s)",
+                "INSERT INTO segments (osm_way_id, kota, geom, panjang_m, nama) "
+                "VALUES (%s, %s, ST_GeomFromText(%s, 4326), %s, %s)",
                 rows,
             )
     print(f"{len(rows)} ruas diimpor untuk {a.kota}")

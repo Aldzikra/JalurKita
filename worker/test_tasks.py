@@ -107,8 +107,8 @@ def test_proses_laporan_end_to_end(monkeypatch, tmp_path):
         )
         with psycopg.connect(tasks.DATABASE_URL) as c:
             assert c.execute(
-                "SELECT status FROM reports WHERE id = %s", (rid,)
-            ).fetchone() == ("done",)
+                "SELECT status, segment_id FROM reports WHERE id = %s", (rid,)
+            ).fetchone() == ("done", seg)
             assert c.execute(
                 "SELECT storage_path, blurred FROM images WHERE report_id = %s", (rid,)
             ).fetchone() == (f"s3://{BUCKET}/anon/{rid}.jpg", True)

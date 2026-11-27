@@ -1,5 +1,6 @@
 """Tes integrasi: butuh PostGIS + MinIO (`docker compose up -d db minio`), env ke localhost."""
 
+import io
 import os
 from types import SimpleNamespace
 
@@ -65,18 +66,21 @@ def ruas_bertemuan():
     """Satu ruas + laporan + temuan + skor sintetis di sekitar (106.8, -6.2)."""
     with psycopg.connect(main.DATABASE_URL) as conn:
         seg = conn.execute(
-            "INSERT INTO segments (kota, geom, panjang_m) VALUES "
-            "('uji', ST_GeomFromText('LINESTRING(106.8 -6.2, 106.801 -6.2)', 4326), 110) "
+            "INSERT INTO segments (kota, nama, geom, panjang_m) VALUES "
+            "('uji', 'Jl. Uji', ST_GeomFromText('LINESTRING(106.8 -6.2, 106.801 -6.2)', 4326), 110) "
             "RETURNING id"
         ).fetchone()[0]
         rid = conn.execute(
-            "INSERT INTO reports (sumber, geom) VALUES "
-            "('warga', ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326)) RETURNING id"
+            "INSERT INTO reports (sumber, status, segment_id, geom) VALUES "
+            "('warga', 'done', %s, ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326)) RETURNING id",
+            (seg,),
         ).fetchone()[0]
+        foto = f"anon/{rid}.jpg"
+        main.s3().put_object(main.S3_BUCKET, foto, io.BytesIO(b"jpeg-anon"), 9)
         img = conn.execute(
-            "INSERT INTO images (report_id, storage_path, blurred) VALUES (%s, 's3://x/y', true) "
+            "INSERT INTO images (report_id, storage_path, blurred) VALUES (%s, %s, true) "
             "RETURNING id",
-            (rid,),
+            (rid, f"s3://{main.S3_BUCKET}/{foto}"),
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO findings (image_id, segment_id, kelas, bbox, confidence, geom) VALUES "
@@ -89,6 +93,7 @@ def ruas_bertemuan():
             (seg, seg),
         )
     yield seg
+    main.s3().remove_object(main.S3_BUCKET, foto)
     with psycopg.connect(main.DATABASE_URL) as conn:
         conn.execute("DELETE FROM reports WHERE id = %s", (rid,))
         conn.execute("DELETE FROM segment_scores WHERE segment_id = %s", (seg,))
@@ -146,3 +151,42 @@ def test_skor_ruas(client, ruas_bertemuan):
         == 422
     )
     assert client.get("/v1/segments/999999999/score").status_code == 404
+
+
+def test_laporan_terbaru_dan_foto(client, ruas_bertemuan):
+    rows = client.get("/v1/reports", params={"limit": 50}).json()
+    lap = next(r for r in rows if r["segment_id"] == ruas_bertemuan)
+    assert lap["nama"] == "Jl. Uji" and lap["skor"] == 62.5 and lap["kelas"] == ["pkl"]
+    assert lap["ada_foto"] is True and lap["status"] == "done"
+    r = client.get(f"/v1/reports/{lap['id']}/foto")
+    assert r.status_code == 200 and r.content == b"jpeg-anon"
+    assert r.headers["content-type"] == "image/jpeg"
+    assert (
+        client.get("/v1/reports/00000000-0000-0000-0000-000000000000/foto").status_code
+        == 404
+    )
+    assert client.get("/v1/reports", params={"limit": 0}).status_code == 422
+
+
+def test_foto_mentah_tidak_dilayani(client):
+    r = kirim(client)
+    assert client.get(f"/v1/reports/{r.json()['report_id']}/foto").status_code == 404
+    rid = r.json()["report_id"]
+    main.s3().remove_object(main.S3_BUCKET, f"mentah/{rid}")
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        conn.execute("DELETE FROM reports WHERE id = %s", (rid,))
+
+
+def test_statistik(client, ruas_bertemuan):
+    st = client.get("/v1/stats").json()
+    assert st["total"] >= 1 and st["hari_ini"] >= 1 and st["selesai"] >= 1
+    assert len(st["harian"]) == 7 and st["harian"][-1]["jumlah"] >= 1
+    assert st["ruas_diaudit"] >= 1 and st["kuning"] >= 1
+    assert any(
+        t["segment_id"] == ruas_bertemuan and t["laporan"] == 1 for t in st["terburuk"]
+    )
+    assert st["sorotan"]["hari_ini"] is True and st["sorotan"]["terbaik"] is not None
+    st = client.get("/v1/stats", params={"profil": "lansia"}).json()
+    b = st["sorotan"]["terbaik"]
+    if b["segment_id"] == ruas_bertemuan:  # DB uji bisa berisi ruas lain
+        assert b["nama"] == "Jl. Uji" and b["kelas"] == ["pkl"] and b["report_id"]
