@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: jalurkita
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jalurkita}
+      POSTGRES_DB: jalurkita
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["5432:5432"]
+
+  redis:
+    image: redis:7-alpine
+
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-jalurkita}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-jalurkita123}
+    volumes: [miniodata:/data]
+    ports: ["9000:9000", "9001:9001"]
+
+  api:
+    build: ./backend
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://jalurkita:${POSTGRES_PASSWORD:-jalurkita}@db:5432/jalurkita
+      UPLOAD_DIR: /data/uploads
+    volumes: [uploads:/data/uploads]
+    ports: ["8000:8000"]
+    depends_on: [db, redis]
+
+  worker:
+    build: ./worker
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://jalurkita:${POSTGRES_PASSWORD:-jalurkita}@db:5432/jalurkita
+      MODEL_DIR: /models
+    volumes:
+      - uploads:/data/uploads
+      - ./ml/models:/models:ro
+    depends_on: [redis, db]
+
+volumes:
+  dbdata:
+  miniodata:
+  uploads:

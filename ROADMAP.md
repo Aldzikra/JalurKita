@@ -1,0 +1,63 @@
+# Roadmap JalurKita
+
+Terakhir diperbarui: 2026-11-27 · Fase aktif: **Fase 1, Data dan model**
+
+Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
+
+## Ringkasan fase
+
+| Fase | Waktu | Status | Gerbang keluar |
+| --- | --- | --- | --- |
+| 1. Data dan model | Des 2026 – Jan 2027 | 🟨 | YOLO mAP50 ≥ 0,6 pada data lokal |
+| 2. Service inti | Feb – Mar 2027 | ⬜ | MVP jalan penuh: foto → skor → peta |
+| 3. Hackathon + pilot | Apr – Mei 2027 | ⬜ | Data pilot 1 kota + testimoni relawan |
+| 4. GEMASTIK 2027 | Jun – Jul 2027 | ⬜ | Proposal terkirim, demo stabil |
+
+## Fase 1: Data dan model
+
+| ID | Pekerjaan | Status | Catatan |
+| --- | --- | --- | --- |
+| R1.1 | Kerangka repo, skema DB, scoring + tes | ✅ | 2026-11-27 |
+| R1.2 | Riset literatur & dokumen perancangan | ✅ | `docs/` |
+| R1.2b | Prototipe UI + brand (logo, palet) | ✅ | `frontend/prototype/`, `docs/brand/` |
+| R1.3 | Kumpulkan 3.000 foto trotoar (2 kota) | ⬜ | Tugas tim |
+| R1.4 | Anotasi 4 kelas MVP | ⬜ | Roboflow / CVAT |
+| R1.5 | Latih YOLO baseline + ekspor ONNX | ⬜ | `ml/scripts/train.py` |
+| R1.6 | Pipeline CV nyata (T03–T06) | ⬜ | Lihat `docs/agents/tasks.md` |
+
+## Fase 2: Service inti
+
+| ID | Pekerjaan | Status | Catatan |
+| --- | --- | --- | --- |
+| R2.1 | Backend ↔ PostGIS + MinIO (T01–T02) | 🟨 | T01 ✅ 2026-11-27; T02 (MinIO) belum |
+| R2.2 | Map-matching + impor OSM (T07, T09) | ⬜ | |
+| R2.3 | Simpan temuan + hitung skor (T08) | ⬜ | |
+| R2.4 | Endpoint baca (T10) | ⬜ | |
+| R2.5 | Dashboard peta MVP (T11) | ⬜ | |
+
+## Fase 3: Hackathon + pilot
+
+| ID | Pekerjaan | Status | Catatan |
+| --- | --- | --- | --- |
+| R3.1 | Deploy VPS + domain + HTTPS | ⬜ | |
+| R3.2 | Demo script & pitch deck | ⬜ | |
+| R3.3 | Pilot dengan komunitas disabilitas | ⬜ | Validasi bobot skor |
+| R3.4 | Ikut 1–2 hackathon | ⬜ | |
+
+## Fase 4: GEMASTIK 2027
+
+| ID | Pekerjaan | Status | Catatan |
+| --- | --- | --- | --- |
+| R4.1 | Auth, API key, rate limit (T12) | ⬜ | |
+| R4.2 | Verifikasi relawan + tiket (T13–T14) | ⬜ | |
+| R4.3 | Routing aksesibel (T15) | ⬜ | |
+| R4.4 | Aplikasi warga Flutter (T17) | ⬜ | |
+| R4.5 | Proposal + metrik validasi | ⬜ | Cek panduan GEMASTIK 2027 |
+
+## Log perubahan
+
+| Tanggal | Perubahan |
+| --- | --- |
+| 2026-11-27 | Roadmap dibuat; R1.1 dan R1.2 selesai |
+| 2026-11-27 | T01 selesai: `POST /v1/reports` menyimpan `reports` + `images` ke PostGIS, tes integrasi lolos; R2.1 🟨 |
+| 2026-11-27 | Prototipe UI interaktif dan logo JalurKita ditambahkan |
