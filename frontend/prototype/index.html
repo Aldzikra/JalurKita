@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JalurKita · Prototype</title>
+<link rel="icon" href="../../docs/brand/jalurkita-icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+:root{--yellow:#F4C430;--concrete:#F8F8F6;--safe:#2E7D32;--warn:#FB8C00;--danger:#D32F2F;--dark:#2F2F2F;--bg:#FCFCFA;--line:#E6E4DC;--muted:#6B6B66;--text2:#4A4A4A}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--dark);font-family:Inter,system-ui,sans-serif}
+h1,h2,.display{font-family:'Space Grotesk',sans-serif}
+button{font-family:inherit;cursor:pointer;min-height:44px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--dark);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px;max-width:1240px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:10px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px}
+.brand .mark{width:36px;height:36px;border-radius:10px;background:var(--yellow);display:flex;align-items:center;justify-content:center}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+.nav-btn{border:0;border-radius:999px;padding:10px 16px;font-size:15px;font-weight:600;background:transparent;color:var(--dark)}
+.nav-btn:hover{background:var(--concrete)}.nav-btn.active{background:var(--yellow)}
+main{padding:32px 24px 64px;max-width:1240px;margin:0 auto}
+.btn{border:0;border-radius:999px;padding:15px 26px;font-size:16px;font-weight:600}
+.btn-dark{background:var(--dark);color:#fff}.btn-yellow{background:var(--yellow);color:var(--dark)}
+.btn-outline{background:#fff;color:var(--dark);border:1.5px solid var(--dark)}
+.card{background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px}
+.grid-auto{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:20px}
+.metric-label{font-size:14px;color:var(--muted)}.metric{font-family:'Space Grotesk',sans-serif;font-size:34px;font-weight:700}
+.pill{display:inline-block;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700}
+.badge{border-radius:10px;padding:4px 10px;font-weight:700;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;color:var(--muted);font-size:13px;padding:8px 4px}td{padding:10px 4px;border-top:1px solid #EFEDE6}
+.scroll-x{overflow-x:auto}
+.hero{display:flex;flex-wrap:wrap;gap:32px;align-items:center;background:var(--concrete);border-radius:28px;padding:48px}
+.hero h1{font-size:clamp(36px,6vw,56px);line-height:1.05;margin:18px 0 16px}
+.statbox{background:var(--dark);border-radius:24px;padding:24px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.statbox>div{background:#3A3A3A;border-radius:16px;padding:18px}
+.hl{background:#fff;border:1px solid var(--line);border-radius:24px;overflow:hidden}
+.scene{height:160px;position:relative}
+.walk{position:absolute;left:10%;right:10%;bottom:0;height:70%;clip-path:polygon(30% 0,70% 0,100% 100%,0 100%)}
+.reporter{display:flex;align-items:center;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #EFEDE6;font-size:14px}
+.avatar{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+.photo{position:relative;height:380px;border-radius:16px;overflow:hidden;background:#CFDDE6}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(47,47,47,.58);color:#fff}
+.bbox{position:absolute;border:3px solid;border-radius:4px}
+.bbox span{position:absolute;left:-3px;font-size:12px;font-weight:700;padding:3px 8px;border-radius:4px;white-space:nowrap}
+.steps{list-style:none;padding:0;margin:0 0 24px;display:flex;flex-wrap:wrap;gap:8px}
+.steps li{padding:8px 14px;border-radius:999px;font-size:14px;font-weight:600;background:var(--concrete);color:var(--muted)}
+.steps li.on{background:var(--dark);color:#fff}
+.road-btn{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:10px 16px;border-radius:16px;font-size:15px;background:#fff;border:1px solid var(--line);color:var(--dark);text-align:left;width:100%}
+.road-btn.on{border:2px solid var(--dark)}
+.legend{position:absolute;left:16px;bottom:16px;background:#fff;border-radius:14px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:14px;font-size:13px;font-weight:600}
+.legend i{display:inline-block;width:18px;height:6px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.chip{border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600}
+.bars{display:flex;align-items:flex-end;gap:10px;height:180px}
+.bars>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:14px;font-weight:600}
+.field input{border:1.5px solid #D9D6CC;border-radius:14px;padding:14px;font-size:16px;font-family:inherit}
+.err{color:var(--danger);font-size:13px;min-height:16px}
+.toast{position:fixed;right:24px;bottom:24px;background:var(--dark);color:#fff;padding:14px 18px;border-radius:14px;font-weight:600;opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none}
+.toast.show{opacity:1;transform:none}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:640px){.hero{padding:28px}.statbox{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a href="#" class="brand" style="text-decoration:none;color:inherit" data-go="home">
+      <span class="mark"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 54 L27 12" fill="none" stroke="#2F2F2F" stroke-width="5" stroke-linecap="round"/><path d="M50 54 L37 12" fill="none" stroke="#2F2F2F" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="20" r="2.6" fill="#2F2F2F"/><circle cx="32" cy="31" r="3.2" fill="#2F2F2F"/><circle cx="32" cy="44" r="3.8" fill="#2F2F2F"/></svg></span>
+      <span>Jalur<span style="color:var(--yellow)">Kita</span></span>
+    </a>
+    <nav aria-label="Main" id="nav"></nav>
+    <button id="auth" class="btn"></button>
+  </div>
+</header>
+<main id="app" aria-live="polite"></main>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* ===== Data contoh (ganti dengan API nyata) ===== */
+const ROADS = [
+  { id:'asia', name:'Jl. Asia Afrika', score:82, d:'M20 180 L680 180', risk:'Low', width:'1.4 m', objects:'1 motorcycle, tactile paving', reports:41 },
+  { id:'braga', name:'Jl. Braga', score:64, d:'M240 20 L240 440', risk:'Medium', width:'1.1 m', objects:'street vendor, crack', reports:27 },
+  { id:'dago', name:'Jl. Dago', score:21, d:'M480 20 L480 440', risk:'High', width:'0.5 m', objects:'4 motorcycles, broken tile, trash', reports:92 },
+  { id:'merdeka', name:'Jl. Merdeka', score:91, d:'M20 440 L680 440', risk:'Low', width:'2.3 m', objects:'ramp, tactile paving', reports:18 },
+  { id:'cihampelas', name:'Jl. Cihampelas', score:28, d:'M20 20 L680 20', risk:'High', width:'0.6 m', objects:'construction, pole, vendor', reports:73 }
+];
+const LEADERS = [['budi.trotoar',1980,86],['rina_jalan',null,61],[null,1105,52],['dimas_cv',940,44],['sari.walks',720,31],['ojol_peduli',510,25]];
+
+const S = { view:'home', step:0, road:'asia', extra:0, user:null, points:1240, showName:true, myNew:false };
+
+const color = s => s>=75?'#2E7D32':s>=50?'#FB8C00':'#D32F2F';
+const badge = s => `<span class="badge" style="background:${color(s)};color:${s>=50&&s<75?'#2F2F2F':'#fff'}">${s}</span>`;
+const level = p => p>=2000?'Accessibility Ambassador':p>=500?'Sidewalk Guardian':'Walker';
+const fmt = n => n.toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function set(patch){ Object.assign(S,patch); render(); }
+function go(v){ set({view:v}); window.scrollTo({top:0}); }
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
+
+/* ===== Views ===== */
+function viewGuestHome(){
+  return `
+  <section class="hero">
+    <div style="flex:1 1 420px;min-width:0">
+      <span class="pill" style="background:var(--yellow)">AI-powered sidewalk accessibility</span>
+      <h1>See the City Through AI.</h1>
+      <p style="font-size:18px;line-height:1.6;margin:0 0 28px;color:var(--text2);max-width:520px">Helping governments identify unsafe sidewalks, improving accessibility for pedestrians and people with disabilities through Computer Vision.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px">
+        <button class="btn btn-dark" data-go="upload">Start Reporting</button>
+        <button class="btn btn-outline" data-go="map">View Accessibility Map</button>
+      </div>
+    </div>
+    <div class="statbox" style="flex:1 1 380px;min-width:0">
+      <div><div class="display" style="font-size:30px;font-weight:700;color:var(--yellow)">${fmt(3421+S.extra)}</div><div style="font-size:13px;color:#D8D8D2;margin-top:4px">Reports collected</div></div>
+      <div><div class="display" style="font-size:30px;font-weight:700;color:var(--yellow)">91%</div><div style="font-size:13px;color:#D8D8D2;margin-top:4px">Successfully analyzed</div></div>
+      <div><div class="display" style="font-size:30px;font-weight:700;color:#FF8A80">742</div><div style="font-size:13px;color:#D8D8D2;margin-top:4px">Unsafe sidewalks</div></div>
+      <div style="grid-column:1/-1;display:flex;gap:6px;height:10px;background:none;padding:0"><div style="flex:5;background:#4CAF50;border-radius:5px"></div><div style="flex:3;background:#FB8C00;border-radius:5px"></div><div style="flex:2;background:#E53935;border-radius:5px"></div></div>
+      <div style="grid-column:1/-1;font-size:12px;color:#B8B8B0;background:none;padding:0">Sample data for the prototype</div>
+    </div>
+  </section>
+  ${highlights()}`;
+}
+
+function highlights(){
+  return `
+  <h2 style="font-size:28px;margin:48px 0 20px">Today's highlight</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
+    <article class="hl">
+      <div class="scene" style="background:#DDE8DA"><div class="walk" style="background:#C9C6BC"></div><div style="position:absolute;left:48%;bottom:0;width:4%;height:70%;background:var(--yellow)"></div></div>
+      <div style="padding:22px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;color:var(--safe)">Best sidewalk today</span><span class="badge" style="background:var(--safe);color:#fff;font-size:16px">96/100</span></div>
+        <p class="display" style="margin:10px 0 0;font-size:30px;font-weight:700;color:var(--text2)">Jln. Dago</p>
+        <p style="margin:10px 0 0;font-size:15px;color:var(--text2)">Wide sidewalk · No obstacles · Wheelchair friendly · Good pavement</p>
+        <div class="reporter"><span class="avatar" style="background:var(--yellow)">R</span><span>Reported by <strong>@rina_jalan</strong> · ${level(S.points)} · ${fmt(S.points)} pts</span></div>
+      </div>
+    </article>
+    <article class="hl">
+      <div class="scene" style="background:#EFE3D8"><div class="walk" style="background:#BDB6A8"></div><div class="bbox" style="left:30%;bottom:14%;width:16%;height:26%;border-color:var(--danger);border-width:2px"></div><div class="bbox" style="left:56%;bottom:8%;width:18%;height:34%;border-color:var(--danger);border-width:2px"></div></div>
+      <div style="padding:22px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;color:#B71C1C">Worst sidewalk today</span><span class="badge" style="background:var(--danger);color:#fff;font-size:16px">18/100</span></div>
+        <p class="display" style="margin:10px 0 0;font-size:30px;font-weight:700;color:var(--text2)">Jln. Moch. Toha</p>
+        <p style="margin:10px 0 0;font-size:15px;color:var(--text2)">Motorcycle parking · Broken pavement · Narrow sidewalk · Street vendors · Trash</p>
+        <div class="reporter"><span class="avatar" style="background:var(--line)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4A4A4A" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg></span><span>Reported by <strong>Anonymous citizen</strong></span></div>
+      </div>
+    </article>
+  </div>`;
+}
+
+function myList(){
+  const base = [
+    { name:'Jln. Dago', date:'Nov 27', score:96, status:'In highlight', pts:'+20' },
+    { name:'Jl. Cihampelas', date:'Nov 26', score:28, status:'Ticket created', pts:'+45' },
+    { name:'Jl. Braga', date:'Nov 24', score:64, status:'Analyzed', pts:'+15' },
+    { name:'Jln. Moch. Toha', date:'Nov 22', score:18, status:'Fixed', pts:'+60' }
+  ];
+  return S.myNew ? [{ name:'Jl. Asia Afrika', date:'Today', score:82, status:'Analyzed', pts:'+25' }, ...base] : base;
+}
+
+function viewUserHome(){
+  const pct = Math.min(100, Math.round(S.points/2000*100));
+  return `
+  <section class="hero" style="padding:36px;justify-content:space-between">
+    <div style="flex:1 1 420px;min-width:0">
+      <div style="font-size:15px;color:var(--text2)">Welcome back</div>
+      <h1 style="font-size:44px;margin:6px 0 14px">@${esc(S.user)}</h1>
+      <span class="pill" style="background:var(--yellow)">${level(S.points)}</span>
+      <div style="margin-top:20px;font-size:14px;font-weight:600">${fmt(S.points)} / 2,000 pts to Accessibility Ambassador</div>
+      <div style="margin-top:8px;height:12px;background:var(--line);border-radius:6px;overflow:hidden;max-width:460px" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="height:100%;width:${pct}%;background:var(--safe);border-radius:6px"></div></div>
+    </div>
+    <button class="btn btn-dark" data-go="upload">Report a sidewalk</button>
+  </section>
+  <div class="grid-auto" style="margin-top:20px">
+    <div class="card"><div class="metric-label">My reports</div><div class="metric">${61+(S.myNew?1:0)}</div></div>
+    <div class="card"><div class="metric-label">Roads mapped first</div><div class="metric">9</div></div>
+    <div class="card"><div class="metric-label">City tickets triggered</div><div class="metric" style="color:#E65100">7</div></div>
+    <div class="card"><div class="metric-label">Sidewalks fixed</div><div class="metric" style="color:var(--safe)">3</div></div>
+  </div>
+  <div class="row" style="margin-top:20px">
+    <div class="card scroll-x" style="flex:3 1 520px;min-width:0">
+      <div style="font-weight:600;margin-bottom:12px">My recent reports</div>
+      <table><thead><tr><th>Road</th><th>Date</th><th>AI score</th><th>Status</th><th>Points</th></tr></thead>
+      <tbody>${myList().map(m=>`<tr><td style="font-weight:500">${m.name}</td><td style="color:var(--text2)">${m.date}</td><td>${badge(m.score)}</td><td>${m.status}</td><td style="font-weight:600">${m.pts}</td></tr>`).join('')}</tbody></table>
+    </div>
+    <div style="flex:2 1 300px;min-width:0;display:flex;flex-direction:column;gap:16px">
+      <div class="card" style="background:var(--dark);color:#fff;border:0">
+        <div style="font-weight:600;margin-bottom:14px">Badges</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <span class="chip" style="background:var(--yellow);color:var(--dark)">First report</span>
+          <span class="chip" style="background:var(--yellow);color:var(--dark)">Mapped Kec. Sumur Bandung</span>
+          <span class="chip" style="background:var(--yellow);color:var(--dark)">3 fixes triggered</span>
+          <span class="chip" style="background:#3A3A3A;color:#D8D8D2">Locked: 10 fixes</span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-weight:600">This week</div>
+        <div style="font-size:14px;color:var(--text2);margin-top:8px;line-height:1.6">Rank <strong>#${myRank()}</strong> in Bandung · Your reports cover 14 road segments with an average score of <strong>54</strong>.</div>
+        <button class="btn btn-outline" style="margin-top:12px;padding:11px 18px;font-size:14px" data-go="board">Open leaderboard</button>
+      </div>
+    </div>
+  </div>
+  ${highlights()}`;
+}
+
+function viewUpload(){
+  const labels=['1 Take photo','2 AI analyzes','3 Result','4 Submit'];
+  const boxes = S.step>=2 ? `
+    <div class="bbox" style="left:22%;top:52%;width:14%;height:30%;border-color:var(--warn)"><span style="top:-26px;background:var(--warn);color:var(--dark)">motorcycle 0.94</span></div>
+    <div class="bbox" style="left:44%;top:78%;width:12%;height:12%;border-color:var(--danger)"><span style="top:-26px;background:var(--danger);color:#fff">broken pavement 0.81</span></div>
+    <div class="bbox" style="left:30%;top:40%;width:6%;height:58%;border-color:var(--safe)"><span style="bottom:-26px;background:var(--safe);color:#fff">tactile paving 0.88</span></div>` : '';
+  const overlay = S.step===0 ? `<div class="overlay">
+      <label class="btn btn-yellow" style="display:inline-flex;align-items:center;cursor:pointer">Take photo<input type="file" accept="image/*" capture="environment" id="photo-in" class="sr-only"></label>
+      <button class="btn btn-outline" style="padding:10px 18px;font-size:14px" id="demo-photo">Use demo photo</button></div>`
+    : S.step===1 ? `<div class="overlay"><div class="display" style="font-size:22px;font-weight:700">AI is analyzing…</div><div style="font-size:14px;text-align:center;padding:0 16px">Blur faces &amp; plates → segment sidewalk → detect obstacles → score</div></div>` : '';
+  const result = S.step>=2 ? `
+    <div style="display:flex;align-items:baseline;gap:8px"><span class="display" style="font-size:64px;font-weight:700;color:var(--safe)">82</span><span style="font-size:20px;color:var(--muted)">/100</span></div>
+    <div style="font-weight:600">Accessibility score</div>
+    <div style="background:var(--concrete);border-radius:16px;padding:16px;font-size:15px;line-height:1.6">This sidewalk remains accessible. One motorcycle occupies part of the sidewalk. Estimated remaining walking width: <strong>1.4 meters</strong>.</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px"><span class="chip" style="background:#E8F5E9;color:#1B5E20">Suitable for pedestrians</span><span class="chip" style="background:#E8F5E9;color:#1B5E20">Suitable for wheelchair users</span></div>
+    ${S.step===2 ? `<button class="btn btn-dark" id="submit">Submit to map</button>` : `
+      <div style="background:var(--yellow);border-radius:16px;padding:16px;font-weight:600">Submitted. The map and dashboard are updated.</div>
+      ${S.user ? `<div style="border:1.5px solid var(--safe);border-radius:16px;padding:16px"><div class="display" style="font-size:26px;font-weight:700;color:var(--safe)">+25 pts</div><div style="font-size:14px;color:var(--text2);margin-top:4px">+10 report accepted · +15 for 3 valid findings</div><div style="font-size:14px;margin-top:8px">Total: <strong>${fmt(S.points)} pts</strong> · ${level(S.points)}</div></div>`
+      : `<div style="background:var(--concrete);border-radius:16px;padding:16px;font-size:14px;line-height:1.5">Sent as an anonymous citizen. Log in to earn points for your reports and appear in Today's highlight.</div><button class="btn btn-yellow" data-go="login">Log in to earn points</button>`}
+      <button class="btn btn-outline" id="again" style="padding:13px 22px;font-size:15px">Report another sidewalk</button>`}`
+    : `<div style="font-weight:600;font-size:18px">Result will appear here</div><p style="margin:0;color:var(--text2);line-height:1.6">Score 0–100, detected objects with bounding boxes, estimated walk width and suitability per user group.</p>`;
+  return `
+  <h1 style="font-size:40px;margin:0 0 8px">Upload report</h1>
+  <p style="margin:0 0 24px;font-size:16px;color:var(--text2)">No manual rating. No category. No questionnaire. The AI does the assessment.</p>
+  <ol class="steps">${labels.map((l,i)=>`<li class="${i<=S.step?'on':''}">${l}</li>`).join('')}</ol>
+  <div class="row" style="gap:24px">
+    <div class="card" style="flex:3 1 520px;min-width:0;border-radius:24px">
+      <div class="photo" id="photo" style="${S.photoUrl?`background:url('${S.photoUrl}') center/cover`:''}">
+        ${S.photoUrl?'':`<div style="position:absolute;left:0;right:0;bottom:0;height:62%;background:#8E8A80"></div><div style="position:absolute;left:8%;right:30%;bottom:0;height:62%;background:#C9C6BC;clip-path:polygon(38% 0,62% 0,100% 100%,0 100%)"></div><div style="position:absolute;left:30%;bottom:0;width:5%;height:62%;background:var(--yellow);clip-path:polygon(40% 0,60% 0,100% 100%,0 100%)"></div>`}
+        ${overlay}${boxes}
+      </div>
+      <p style="margin:12px 0 0;font-size:13px;color:var(--muted)">GPS: -6.9175, 107.6191 · Jl. Asia Afrika, Bandung (sample)</p>
+    </div>
+    <div class="card" style="flex:2 1 320px;min-width:0;border-radius:24px;padding:24px;display:flex;flex-direction:column;gap:16px">${result}</div>
+  </div>`;
+}
+
+function viewMap(){
+  const sel = ROADS.find(r=>r.id===S.road);
+  return `
+  <h1 style="font-size:40px;margin:0 0 20px">Accessibility map</h1>
+  <div class="row" style="gap:24px">
+    <div style="flex:3 1 560px;min-width:0;background:#EDEBE4;border-radius:24px;overflow:hidden;position:relative">
+      <svg viewBox="0 0 700 460" style="width:100%;display:block" role="img" aria-label="City map with sidewalk segments colored by accessibility score">
+        <rect width="700" height="460" fill="#EDEBE4"/>
+        ${[[40,40,180,120,'#E2E0D8'],[260,40,200,120,'#DCE6D5'],[500,40,160,120,'#E2E0D8'],[40,200,180,220,'#E2E0D8'],[260,200,200,220,'#E2E0D8'],[500,200,160,220,'#DCE6D5']].map(b=>`<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" rx="10" fill="${b[4]}"/>`).join('')}
+        ${ROADS.map(r=>`<path d="${r.d}" stroke="${color(r.score)}" stroke-width="${S.road===r.id?16:10}" stroke-linecap="round" fill="none" data-road="${r.id}" style="cursor:pointer"/>`).join('')}
+      </svg>
+      <div class="legend"><span><i style="background:var(--safe)"></i>Excellent</span><span><i style="background:var(--warn)"></i>Moderate</span><span><i style="background:var(--danger)"></i>Dangerous</span></div>
+    </div>
+    <div style="flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:12px">
+      <div style="font-size:14px;color:var(--muted)">Select a road</div>
+      ${ROADS.map(r=>`<button class="road-btn ${S.road===r.id?'on':''}" data-road="${r.id}"><span style="font-weight:600">${r.name}</span>${badge(r.score)}</button>`).join('')}
+      <div class="card">
+        <div class="display" style="font-size:22px;font-weight:700">${sel.name}</div>
+        <div style="font-size:14px;color:var(--text2);margin:6px 0 12px">Risk level: <strong>${sel.risk}</strong> · Walk width: <strong>${sel.width}</strong></div>
+        <div style="font-size:14px;line-height:1.6">Detected: ${sel.objects}</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:10px">${sel.reports} reports · last update today</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function leaders(){
+  return LEADERS.map(([n,p,r])=>({ name: n?'@'+n:'Hidden nickname', points: n==='rina_jalan'?S.points:p, reports:r }))
+    .sort((a,b)=>b.points-a.points).map((x,i)=>({...x, rank:i+1}));
+}
+function myRank(){ return leaders().findIndex(x=>x.name==='@rina_jalan')+1; }
+
+function viewBoard(){
+  return `
+  <h1 style="font-size:40px;margin:0 0 8px">Leaderboard</h1>
+  <p style="margin:0 0 24px;font-size:16px;color:var(--text2)">This week in Bandung. Points come from what the AI verifies, never from self-ratings.</p>
+  <div class="row" style="gap:24px">
+    <div class="card scroll-x" style="flex:3 1 520px;min-width:0;border-radius:24px">
+      <table><thead><tr><th>#</th><th>Reporter</th><th>Level</th><th>Reports</th><th>Points</th></tr></thead>
+      <tbody>${leaders().map(l=>`<tr style="${S.user&&l.name==='@rina_jalan'?'background:#FFF6D6':''}"><td style="font-weight:700">${l.rank}</td><td style="font-weight:600">${l.name}</td><td>${level(l.points)}</td><td>${l.reports}</td><td style="font-weight:700">${fmt(l.points)}</td></tr>`).join('')}</tbody></table>
+    </div>
+    <div style="flex:2 1 300px;min-width:0;display:flex;flex-direction:column;gap:16px">
+      <div class="card" style="background:var(--dark);color:#fff;border:0;border-radius:24px">
+        <div style="font-weight:600;margin-bottom:12px">How to earn points</div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:8px 16px;font-size:14px">
+          <span>Report accepted by AI</span><strong style="color:var(--yellow)">+10</strong>
+          <span>Each valid finding</span><strong style="color:var(--yellow)">+5</strong>
+          <span>New, unmapped road</span><strong style="color:var(--yellow)">+20</strong>
+          <span>Report triggers a city ticket</span><strong style="color:var(--yellow)">+30</strong>
+          <span>After-repair photo</span><strong style="color:var(--yellow)">+15</strong>
+        </div>
+        <div style="font-size:12px;color:#B8B8B0;margin-top:14px">Duplicates within 24 h and photos without a sidewalk earn 0.</div>
+      </div>
+      <div class="card" style="border-radius:24px"><div style="font-weight:600;margin-bottom:12px">Levels</div><div style="font-size:14px;line-height:1.9">Walker · 0 pts<br>Sidewalk Guardian · 500 pts<br>Accessibility Ambassador · 2,000 pts</div></div>
+    </div>
+  </div>`;
+}
+
+function viewDash(){
+  const days=[['Mon',38],['Tue',52],['Wed',47],['Thu',61],['Fri',58],['Sat',72],['Sun',64+S.extra]];
+  const unsafe = ROADS.filter(r=>r.score<50).concat([{name:'Jl. Sudirman',score:34,reports:55}]).sort((a,b)=>a.score-b.score);
+  return `
+  <h1 style="font-size:40px;margin:0 0 20px">Government dashboard</h1>
+  <div class="grid-auto">
+    <div class="card"><div class="metric-label">Total reports</div><div class="metric">${fmt(3421+S.extra)}</div></div>
+    <div class="card"><div class="metric-label">Today's reports</div><div class="metric">${64+S.extra}</div></div>
+    <div class="card"><div class="metric-label">Average accessibility</div><div class="metric" style="color:#E65100">61</div></div>
+    <div class="card"><div class="metric-label">High-risk locations</div><div class="metric" style="color:#C62828">742</div></div>
+  </div>
+  <div class="row" style="margin-top:20px">
+    <div class="card" style="flex:1 1 420px;min-width:0">
+      <div style="font-weight:600;margin-bottom:16px">Daily reports, last 7 days</div>
+      <div class="bars">${days.map(([d,v],i)=>`<div><span style="color:var(--text2)">${v}</span><div style="width:100%;border-radius:8px 8px 0 0;height:${Math.round(v/80*130)}px;background:${i===6?'var(--yellow)':'#D9D6CC'}"></div><span style="color:var(--muted)">${d}</span></div>`).join('')}</div>
+    </div>
+    <div class="card scroll-x" style="flex:1 1 420px;min-width:0">
+      <div style="font-weight:600;margin-bottom:12px">Top unsafe roads</div>
+      <table><thead><tr><th>Road</th><th>Score</th><th>Reports</th></tr></thead>
+      <tbody>${unsafe.map(u=>`<tr><td style="font-weight:500">${u.name}</td><td>${badge(u.score)}</td><td>${u.reports}</td></tr>`).join('')}</tbody></table>
+    </div>
+  </div>`;
+}
+
+function viewLogin(){
+  return `
+  <form id="login-form" novalidate style="max-width:440px;margin:24px auto;background:#fff;border:1px solid var(--line);border-radius:28px;padding:32px;display:flex;flex-direction:column;gap:14px">
+    <h1 style="font-size:32px;margin:0">Log in</h1>
+    <p style="margin:0;color:var(--text2);line-height:1.5">Reporting stays open to everyone. Logging in lets you collect points, badges and a place in Today's highlight.</p>
+    <div class="field"><label for="lg-email">Email or phone</label><input id="lg-email" placeholder="you@example.com" autocomplete="username"><div class="err" id="err-email"></div></div>
+    <div class="field"><label for="lg-name">Public nickname</label><input id="lg-name" placeholder="rina_jalan" value="rina_jalan"><div class="err" id="err-name"></div></div>
+    <button type="button" id="toggle-show" aria-pressed="${S.showName}" style="text-align:left;border-radius:14px;padding:12px 14px;font-size:15px;font-weight:600;color:var(--dark);${S.showName?'background:#E8F5E9;border:1.5px solid var(--safe)':'background:var(--concrete);border:1.5px solid #D9D6CC'}">${S.showName?'On':'Off'}: show my nickname in Today's highlight</button>
+    <div style="font-size:13px;color:var(--muted);line-height:1.5">Public highlights show only your nickname and the date, never the time or a map of all your reports.</div>
+    <button type="submit" class="btn btn-dark">Continue</button>
+    <button type="button" data-go="home" style="background:transparent;border:0;padding:10px;font-size:15px;font-weight:600;text-decoration:underline;color:var(--dark)">Keep reporting anonymously</button>
+  </form>`;
+}
+
+/* ===== Render ===== */
+const NAV=[['home','Home'],['map','Accessibility Map'],['upload','Upload Report'],['board','Leaderboard'],['dash','Statistics']];
+function render(){
+  document.getElementById('nav').innerHTML = NAV.map(([id,l])=>`<button class="nav-btn ${S.view===id?'active':''}" data-go="${id}" ${S.view===id?'aria-current="page"':''}>${l}</button>`).join('');
+  const a=document.getElementById('auth');
+  if(S.user){ a.textContent='@'+S.user+' · '+fmt(S.points)+' pts'; a.className='btn'; a.style.cssText='padding:10px 18px;font-size:15px;background:#FFF6D6;border:1.5px solid var(--yellow);color:var(--dark)'; a.dataset.go='board'; }
+  else { a.textContent='Log in'; a.className='btn btn-dark'; a.style.cssText='padding:10px 18px;font-size:15px'; a.dataset.go='login'; }
+  const v = { home: S.user?viewUserHome:viewGuestHome, upload:viewUpload, map:viewMap, board:viewBoard, dash:viewDash, login:viewLogin }[S.view];
+  document.getElementById('app').innerHTML = v();
+  bind();
+}
+
+function startAnalysis(){ set({step:1}); setTimeout(()=>{ if(S.step===1) set({step:2}); }, 1600); }
+
+function bind(){
+  const pin=document.getElementById('photo-in');
+  if(pin) pin.onchange=e=>{ const f=e.target.files[0]; if(!f) return; S.photoUrl=URL.createObjectURL(f); startAnalysis(); };
+  const demo=document.getElementById('demo-photo'); if(demo) demo.onclick=()=>{ S.photoUrl=null; startAnalysis(); };
+  const sub=document.getElementById('submit'); if(sub) sub.onclick=()=>{
+    set({ step:3, extra:S.extra+1, points: S.user?S.points+25:S.points, myNew: S.user?true:S.myNew });
+    toast(S.user?'+25 pts earned':'Report submitted');
+  };
+  const again=document.getElementById('again'); if(again) again.onclick=()=>set({step:0, photoUrl:null});
+  const tg=document.getElementById('toggle-show'); if(tg) tg.onclick=()=>set({showName:!S.showName});
+  const form=document.getElementById('login-form');
+  if(form){
+    const email=form.querySelector('#lg-email'), name=form.querySelector('#lg-name');
+    email.oninput=()=>document.getElementById('err-email').textContent='';
+    name.oninput=()=>document.getElementById('err-name').textContent='';
+    form.onsubmit=e=>{
+      e.preventDefault(); let ok=true;
+      if(!email.value.trim()){ document.getElementById('err-email').textContent='Enter your email or phone first'; ok=false; }
+      if(!/^[a-z0-9._]{3,20}$/i.test(name.value.trim())){ document.getElementById('err-name').textContent='3–20 letters, numbers, dot or underscore'; ok=false; }
+      if(!ok) return;
+      set({ user:name.value.trim(), view: S.step===3?'upload':'home' }); toast('Welcome, @'+S.user);
+    };
+  }
+}
+
+document.addEventListener('click', e=>{
+  const g=e.target.closest('[data-go]'); if(g){ e.preventDefault(); go(g.dataset.go); return; }
+  const r=e.target.closest('[data-road]'); if(r){ set({road:r.dataset.road}); }
+});
+render();
+</script>
+</body>
+</html>
