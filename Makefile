@@ -86,5 +86,8 @@ import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 	@test -n "$(KOTA)" || (echo 'isi KOTA=..., lihat contoh di Makefile' && exit 1)
 	$(PY) scripts/import_osm.py --kota "$(KOTA)" $(if $(BBOX),--bbox $(BBOX),--tempat "$(TEMPAT)")
 
+seed: $(VENV) ## seed data dasar: tenant, users, api_keys (tanpa geometry)
+	$(PY) scripts/seed_db.py
+
 clean: ## hapus venv dan cache (data docker tetap)
 	rm -rf $(VENV) cache .pytest_cache */.pytest_cache */.pytest_cache
