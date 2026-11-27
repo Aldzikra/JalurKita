@@ -62,3 +62,4 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | 2026-11-27 | T01 selesai: `POST /v1/reports` menyimpan `reports` + `images` ke PostGIS, tes integrasi lolos; R2.1 🟨 |
 | 2026-11-27 | Prototipe UI interaktif dan logo JalurKita ditambahkan |
 | 2026-11-27 | T02–T11 selesai: foto ke MinIO privat, anonimisasi fail-safe (YuNet + plat), YOLO/SegFormer ONNX, kalibrasi skala, map-matching 15 m, findings + skor, impor OSM, endpoint baca, peta MapLibre. Alur foto → skor → peta jalan end-to-end tanpa model terlatih. Fase 2 🟨: gerbang keluar menunggu detector R1.5 |
+| 2026-11-27 | Commit seluruh perubahan secara berkala sesuai ticketing: T01/T02 (Koneksi DB + MinIO), T03-T06 (Pipeline CV), T07-T08 (Map-matching + skor), T10-T11 (Endpoint + Dashboard), infrastrusi & tes |
