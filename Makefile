@@ -27,7 +27,7 @@ export S3_SECRET_KEY := $(MINIO_PASSWORD)
 export MODEL_DIR := $(CURDIR)/ml/models
 export API_URL := http://localhost:$(API_PORT)
 
-.PHONY: help setup run up down logs infra api worker web test import-osm clean
+.PHONY: help setup models run up down logs infra migrate api worker web test import-osm seed dataset-buahbatu clean
 
 help: ## daftar perintah
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -65,6 +65,12 @@ logs: ## ikuti log api + worker
 
 infra: .env ## hanya db, redis, minio (untuk dev lokal / tes)
 	docker compose up -d db redis minio
+	$(MAKE) --no-print-directory migrate
+
+PSQL := docker compose exec -T db psql -U jalurkita -d jalurkita -v ON_ERROR_STOP=1 -q
+migrate: ## terapkan db/migrations/*.sql (idempoten), tunggu init.sql selesai dulu
+	@until $(PSQL) -c 'SELECT 1 FROM segments LIMIT 0' >/dev/null 2>&1; do sleep 1; done
+	@for f in db/migrations/*.sql; do echo ">> $$f"; $(PSQL) -f - < $$f || exit 1; done
 
 api: $(VENV) ## API lokal dengan reload (butuh `make infra` / `make run`)
 	cd backend && ../$(VENV)/bin/uvicorn app.main:app --reload --port $(API_PORT)
@@ -85,6 +91,9 @@ test: $(VENV) ## tes worker + backend + typecheck frontend (butuh `make run`)
 import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 	@test -n "$(KOTA)" || (echo 'isi KOTA=..., lihat contoh di Makefile' && exit 1)
 	$(PY) scripts/import_osm.py --kota "$(KOTA)" $(if $(BBOX),--bbox $(BBOX),--tempat "$(TEMPAT)")
+
+dataset-buahbatu: $(VENV) ## unduh foto Mapillary sekitar Buahbatu ke ml/data/raw (butuh MAPILLARY_TOKEN)
+	$(PY) scripts/dataset_mapillary.py $(if $(MAKS),--maks $(MAKS))
 
 seed: $(VENV) ## seed data dasar: tenant, users, api_keys (tanpa geometry)
 	$(PY) scripts/seed_db.py
