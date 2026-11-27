@@ -1,0 +1,8 @@
+path: ../data
+train: images/train
+val: images/val
+names:
+  0: motor_parkir
+  1: pkl
+  2: lubang_rusak
+  3: guiding_block
