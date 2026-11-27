@@ -1,0 +1,88 @@
+# JalurKita: `make help` untuk daftar perintah.
+# Nilai dibaca dari .env (dibuat dari .env.example oleh `make setup`).
+
+ifneq (,$(wildcard .env))
+include .env
+endif
+DB_PORT ?= 5432
+REDIS_PORT ?= 6379
+MINIO_PORT ?= 9000
+MINIO_CONSOLE_PORT ?= 9001
+API_PORT ?= 8000
+POSTGRES_PASSWORD ?= jalurkita
+MINIO_USER ?= jalurkita
+MINIO_PASSWORD ?= jalurkita123
+export DB_PORT REDIS_PORT MINIO_PORT MINIO_CONSOLE_PORT API_PORT POSTGRES_PASSWORD MINIO_USER MINIO_PASSWORD
+
+VENV := .venv
+PY := $(VENV)/bin/python
+YUNET_URL := https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+
+# env untuk menjalankan api/worker/tes di host terhadap layanan docker
+export DATABASE_URL := postgresql://jalurkita:$(POSTGRES_PASSWORD)@localhost:$(DB_PORT)/jalurkita
+export REDIS_URL := redis://localhost:$(REDIS_PORT)/0
+export S3_ENDPOINT := localhost:$(MINIO_PORT)
+export S3_ACCESS_KEY := $(MINIO_USER)
+export S3_SECRET_KEY := $(MINIO_PASSWORD)
+export MODEL_DIR := $(CURDIR)/ml/models
+export API_URL := http://localhost:$(API_PORT)
+
+.PHONY: help setup models up down logs infra api worker web test import-osm clean
+
+help: ## daftar perintah
+	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
+
+setup: .env $(VENV) frontend/node_modules models ## sekali di awal: .env, venv Python, npm, model wajah
+
+.env:
+	cp .env.example .env
+	@echo ">> .env dibuat; ganti password sebelum dipakai di server"
+
+$(VENV): backend/requirements*.txt worker/requirements*.txt scripts/requirements.txt
+	uv venv -p 3.12 $(VENV)  # onnxruntime 1.20 belum mendukung Python 3.13+
+	VIRTUAL_ENV=$(VENV) uv pip install -r backend/requirements.txt -r backend/requirements-dev.txt -r worker/requirements-dev.txt -r scripts/requirements.txt
+	@touch $(VENV)
+
+frontend/node_modules: frontend/package-lock.json
+	cd frontend && npm ci
+	@touch $@
+
+models: ml/models/wajah.onnx ## unduh model wajah YuNet (model lain lihat ml/README.md)
+
+ml/models/wajah.onnx:
+	curl -fL -o $@ $(YUNET_URL)
+
+up: .env ## jalankan seluruh stack di docker (api di localhost:API_PORT, default 8000)
+	docker compose up -d --build
+
+down: ## hentikan stack docker
+	docker compose down
+
+logs: ## ikuti log api + worker
+	docker compose logs -f api worker
+
+infra: .env ## hanya db, redis, minio (untuk dev lokal / tes)
+	docker compose up -d db redis minio
+
+api: $(VENV) ## API lokal dengan reload (butuh `make infra`)
+	cd backend && ../$(VENV)/bin/uvicorn app.main:app --reload --port $(API_PORT)
+
+worker: $(VENV) ## worker Celery lokal (butuh `make infra`)
+	cd worker && ../$(VENV)/bin/celery -A tasks worker --loglevel=info --pool=solo
+
+web: frontend/node_modules ## dashboard Next.js di :3000
+	cd frontend && npm run dev
+
+test: $(VENV) ## tes worker + backend + typecheck frontend (butuh `make infra`)
+	cd worker && ../$(PY) -m pytest -q
+	cd backend && ../$(PY) -m pytest -q
+	cd frontend && npm run typecheck
+
+# contoh: make import-osm KOTA=bandung TEMPAT="Kota Bandung, Jawa Barat, Indonesia"
+#         make import-osm KOTA=uji BBOX=107.605,-6.915,107.612,-6.908
+import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
+	@test -n "$(KOTA)" || (echo 'isi KOTA=..., lihat contoh di Makefile' && exit 1)
+	$(PY) scripts/import_osm.py --kota "$(KOTA)" $(if $(BBOX),--bbox $(BBOX),--tempat "$(TEMPAT)")
+
+clean: ## hapus venv dan cache (data docker tetap)
+	rm -rf $(VENV) cache .pytest_cache */.pytest_cache
