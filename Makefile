@@ -27,12 +27,12 @@ export S3_SECRET_KEY := $(MINIO_PASSWORD)
 export MODEL_DIR := $(CURDIR)/ml/models
 export API_URL := http://localhost:$(API_PORT)
 
-.PHONY: help setup models up down logs infra api worker web test import-osm clean
+.PHONY: help setup run up down logs infra api worker web test import-osm clean
 
 help: ## daftar perintah
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
 
-setup: .env $(VENV) frontend/node_modules models ## sekali di awal: .env, venv Python, npm, model wajah
+setup: .env $(VENV) frontend/node_modules models ## sekali di awal: .env, venv Python, npm, unduh model wajah
 
 .env:
 	cp .env.example .env
@@ -52,8 +52,10 @@ models: ml/models/wajah.onnx ## unduh model wajah YuNet (model lain lihat ml/REA
 ml/models/wajah.onnx:
 	curl -fL -o $@ $(YUNET_URL)
 
-up: .env ## jalankan seluruh stack di docker (api di localhost:API_PORT, default 8000)
+run: infra ## start dev stack: db + redis + minio + api + worker + web
 	docker compose up -d --build
+
+up: run ## alias untuk `make run`
 
 down: ## hentikan stack docker
 	docker compose down
@@ -64,16 +66,16 @@ logs: ## ikuti log api + worker
 infra: .env ## hanya db, redis, minio (untuk dev lokal / tes)
 	docker compose up -d db redis minio
 
-api: $(VENV) ## API lokal dengan reload (butuh `make infra`)
+api: $(VENV) ## API lokal dengan reload (butuh `make infra` / `make run`)
 	cd backend && ../$(VENV)/bin/uvicorn app.main:app --reload --port $(API_PORT)
 
-worker: $(VENV) ## worker Celery lokal (butuh `make infra`)
+worker: $(VENV) ## worker Celery lokal (butuh `make infra` / `make run`)
 	cd worker && ../$(VENV)/bin/celery -A tasks worker --loglevel=info --pool=solo
 
 web: frontend/node_modules ## dashboard Next.js di :3000
 	cd frontend && npm run dev
 
-test: $(VENV) ## tes worker + backend + typecheck frontend (butuh `make infra`)
+test: $(VENV) ## tes worker + backend + typecheck frontend (butuh `make run`)
 	cd worker && ../$(PY) -m pytest -q
 	cd backend && ../$(PY) -m pytest -q
 	cd frontend && npm run typecheck
@@ -85,4 +87,4 @@ import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 	$(PY) scripts/import_osm.py --kota "$(KOTA)" $(if $(BBOX),--bbox $(BBOX),--tempat "$(TEMPAT)")
 
 clean: ## hapus venv dan cache (data docker tetap)
-	rm -rf $(VENV) cache .pytest_cache */.pytest_cache
+	rm -rf $(VENV) cache .pytest_cache */.pytest_cache */.pytest_cache
