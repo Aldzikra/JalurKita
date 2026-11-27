@@ -59,8 +59,8 @@ def main() -> None:
         with conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO segments (osm_way_id, kota, geom, panjang_m, nama) "
-                "VALUES (%s, %s, ST_GeomFromText(%s, 4326), %s, %s)",
-                rows,
+                "VALUES (%s, %s, %s, %s, %s)",
+                [(row[0], row[1], row[2], row[3], row[4]) for row in rows],
             )
     print(f"{len(rows)} ruas diimpor untuk {a.kota}")
 

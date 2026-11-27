@@ -1797,3 +1797,65 @@ main > .reveal {
 .map-detail {
   animation: fade-up 0.45s var(--ease-out) both;
 }
+
+/* ===== Pelapor, ringkasan AI, atribusi foto ===== */
+img.avatar {
+  object-fit: cover;
+}
+
+.photo-credit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  max-width: 75%;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-summary,
+.recent-summary {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--text2);
+  line-height: 1.5;
+}
+
+.ai-summary::before {
+  content: "Ringkasan AI · ";
+  font-weight: 700;
+  color: var(--dark);
+}
+
+.recent-summary {
+  font-size: 13px;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.recent-reporter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.leader-name,
+.login-user,
+.user-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-user {
+  gap: 8px;
+}

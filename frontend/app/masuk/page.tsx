@@ -3,50 +3,62 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { useDemo } from "@/components/DemoProvider";
-
-type Errors = {
-  email?: string;
-  name?: string;
-};
+import { Avatar } from "@/components/Reporter";
+import { useSession } from "@/components/Session";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, showName, login, logout, setShowName } = useDemo();
+  const { user, login, logout, setShowName } = useSession();
   const [email, setEmail] = useState("");
-  const [name, setName] = useState("rina_jalan");
-  const [errors, setErrors] = useState<Errors>({});
+  const [error, setError] = useState<string | undefined>();
+  const [sibuk, setSibuk] = useState(false);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextErrors: Errors = {};
-
-    if (!email.trim()) {
-      nextErrors.email = "Masukkan email atau nomor telepon dulu";
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      setError("Masukkan alamat email yang valid");
+      return;
     }
-    if (!/^[a-z0-9._]{3,20}$/i.test(name.trim())) {
-      nextErrors.name = "3–20 huruf, angka, titik, atau garis bawah";
+    setSibuk(true);
+    try {
+      await login(email.trim());
+      router.push("/");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gagal masuk");
+    } finally {
+      setSibuk(false);
     }
-
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    login(name.trim());
-    router.push("/");
   };
 
   if (user) {
     return (
       <section className="login-card">
         <h1 className="login-title">Sudah masuk</h1>
-        <p className="login-lead">
-          Kamu masuk sebagai <strong>@{user}</strong>.
+        <p className="login-lead login-user">
+          <Avatar src={user.avatar_url} name={user.full_name ?? "?"} size={40} />
+          <span>
+            <strong>{user.full_name}</strong> · {user.badge}
+          </span>
         </p>
+
+        <button
+          type="button"
+          className={`toggle-show ${user.show_name ? "on" : "off"}`}
+          aria-pressed={user.show_name}
+          onClick={() => setShowName(!user.show_name)}
+        >
+          {user.show_name ? "Aktif" : "Nonaktif"}: tampilkan namaku di Sorotan, Laporan terbaru, dan papan peringkat
+        </button>
+        <div className="privacy-note">
+          Bila nonaktif, laporanmu tampil sebagai &quot;warga anonim&quot; dan namamu disamarkan di papan
+          peringkat. Lokasi persis semua laporanmu tidak pernah ditampilkan bersama namamu.
+        </div>
+
         <Link className="btn btn-dark" href="/">
           Kembali ke beranda
         </Link>
         <button type="button" className="link-button" onClick={logout}>
-          Keluar dari akun demo
+          Keluar
         </button>
       </section>
     );
@@ -56,63 +68,38 @@ export default function LoginPage() {
     <form className="login-card" onSubmit={handleSubmit} noValidate>
       <h1 className="login-title">Masuk</h1>
       <p className="login-lead">
-        Melapor tetap terbuka untuk semua orang. Dengan masuk, kamu dapat mengumpulkan
-        poin, lencana, dan tempat di Sorotan hari ini.
+        Melapor tetap terbuka untuk semua orang. Dengan masuk, kamu dapat mengumpulkan poin, lencana, dan
+        tempat di Sorotan hari ini.
       </p>
 
       <div className="field">
-        <label htmlFor="login-email">Email atau telepon</label>
+        <label htmlFor="login-email">Email</label>
         <input
           id="login-email"
+          type="email"
           placeholder="kamu@contoh.com"
           autoComplete="username"
           value={email}
           onChange={(event) => {
             setEmail(event.target.value);
-            setErrors((current) => ({ ...current, email: undefined }));
+            setError(undefined);
           }}
-          aria-invalid={Boolean(errors.email)}
-          aria-describedby={errors.email ? "err-email" : undefined}
+          aria-invalid={Boolean(error)}
+          aria-describedby="err-email login-hint"
         />
-        <div className="err" id="err-email">
-          {errors.email}
+        <div className="err" id="err-email" role="alert">
+          {error}
         </div>
       </div>
 
-      <div className="field">
-        <label htmlFor="login-name">Nama panggilan publik</label>
-        <input
-          id="login-name"
-          placeholder="rina_jalan"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            setErrors((current) => ({ ...current, name: undefined }));
-          }}
-          aria-invalid={Boolean(errors.name)}
-          aria-describedby={errors.name ? "err-name" : undefined}
-        />
-        <div className="err" id="err-name">
-          {errors.name}
-        </div>
+      <div className="privacy-note" id="login-hint">
+        Mode pengembangan: belum ada kata sandi (menyusul di T12). Akun contoh dari seed:{" "}
+        <code>aldzikra@jalurkita.test</code>, <code>budi@jalurkita.test</code>, <code>siti@jalurkita.test</code>,{" "}
+        <code>raka@jalurkita.test</code>, <code>nabila@jalurkita.test</code>.
       </div>
 
-      <button
-        type="button"
-        className={`toggle-show ${showName ? "on" : "off"}`}
-        aria-pressed={showName}
-        onClick={() => setShowName(!showName)}
-      >
-        {showName ? "Aktif" : "Nonaktif"}: tampilkan nama panggilanku di Sorotan hari ini
-      </button>
-
-      <div className="privacy-note">
-        Sorotan publik hanya menampilkan nama panggilan dan tanggal, tidak pernah jam
-        atau peta semua laporanmu.
-      </div>
-
-      <button type="submit" className="btn btn-dark">
-        Lanjutkan
+      <button type="submit" className="btn btn-dark" disabled={sibuk}>
+        {sibuk ? "Memeriksa…" : "Lanjutkan"}
       </button>
       <Link className="link-button" href="/">
         Tetap melaporkan secara anonim

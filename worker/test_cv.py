@@ -118,3 +118,10 @@ def test_proses_gambar_tanpa_model(model_dir):
         and hasil["deteksi"] == []
         and hasil["jumlah_diburamkan"] == 1
     )
+
+
+def test_dekode_end2end_plat():
+    # (N, 7): batch, x1, y1, x2, y2, kelas, skor; gambar 320x640 → r = 1, pad y = 160
+    out = np.array([[0, 100, 200, 140, 220, 0, 0.9], [0, 0, 0, 5, 5, 0, 0.1]], dtype=np.float32)
+    det = cv.dekode_end2end(out, 1.0, (0, 160), ["plat"], (320, 640))
+    assert det == [Deteksi("plat", pytest.approx((100, 40, 140, 60)), pytest.approx(0.9))]

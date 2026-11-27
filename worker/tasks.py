@@ -97,6 +97,89 @@ def hitung_ulang_skor(conn: psycopg.Connection, segment_id: int) -> None:
         )
 
 
+POIN_LAPORAN = 10  # lihat "Cara mendapatkan poin" di frontend
+POIN_TEMUAN = 5
+LEVEL = ((2000, "Duta Aksesibilitas"), (500, "Penjaga Trotoar"), (0, "Pejalan"))
+LABEL = {
+    "motor_parkir": "motor parkir",
+    "pkl": "lapak PKL",
+    "lubang_rusak": "lubang / paving rusak",
+    "lebar_sempit": "lebar bebas sempit",
+    "guiding_block": "guiding block",
+    "sampah": "tumpukan sampah",
+    "konstruksi": "penghalang konstruksi",
+    "curb_ramp": "ramp kursi roda",
+}
+
+
+def lencana(poin: int) -> str:
+    return next(nama for batas, nama in LEVEL if poin >= batas)
+
+
+def skor_laporan(temuan: list[dict]) -> float:
+    """Skor kursi roda satu foto, dinormalkan ke ruas 100 m (pembanding antarlaporan)."""
+    return skor_ruas(
+        [Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan if t["kelas"] != "guiding_block"],
+        100,
+        "kursi_roda",
+    )
+
+
+def ringkasan(temuan: list[dict], lebar_m: float, estimasi: bool) -> str:
+    """Ringkasan templat (tanpa LLM) dari temuan dan lebar bebas."""
+    jumlah: dict[str, int] = {}
+    for t in temuan:
+        jumlah[t["kelas"]] = jumlah.get(t["kelas"], 0) + 1
+    bagian = [f"{n} {LABEL.get(k, k.replace('_', ' '))}" for k, n in jumlah.items()]
+    teks = (
+        "Terdeteksi " + (", ".join(bagian[:-1]) + " dan " + bagian[-1] if len(bagian) > 1 else bagian[0]) + "."
+        if bagian
+        else "Tidak ada halangan terdeteksi."
+    )
+    if not estimasi:
+        teks += f" Lebar bebas sekitar {f'{lebar_m:.1f}'.replace('.', ',')} m."
+    return teks
+
+
+def simpan_hasil(
+    conn: psycopg.Connection,
+    report_id: str,
+    image_id: str,
+    lon: float,
+    lat: float,
+    temuan: list[dict],
+    lebar_m: float | None,
+    estimasi: bool,
+    ringkasan_ai: str | None = None,
+) -> int | None:
+    """Map-matching, simpan findings, hitung ulang skor ruas, tandai laporan selesai, beri poin pelapor."""
+    segment_id = cocokkan_ruas(conn, lon, lat)
+    for t in temuan:
+        conn.execute(
+            "INSERT INTO findings (image_id, segment_id, kelas, bbox, confidence, keparahan, lebar_bebas_m, "
+            "terverifikasi, geom) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+            (image_id, segment_id, t["kelas"], t["bbox"], t["confidence"], t["keparahan"], lebar_m,
+             t.get("terverifikasi", False), lon, lat),
+        )
+    if segment_id is not None:  # tanpa temuan pun ruas dianggap sudah diaudit
+        hitung_ulang_skor(conn, segment_id)
+    (user_id,) = conn.execute(
+        "UPDATE reports r SET status = 'done', segment_id = %(seg)s, "
+        "road_name = COALESCE(r.road_name, (SELECT nama FROM segments WHERE id = %(seg)s)), "
+        "accessibility_score = %(skor)s, ai_summary = %(sum)s WHERE id = %(id)s RETURNING user_id",
+        {"seg": segment_id, "skor": skor_laporan(temuan), "id": report_id,
+         "sum": ringkasan_ai or ringkasan(temuan, lebar_m or 0, estimasi)},
+    ).fetchone()
+    if user_id:
+        (poin,) = conn.execute(
+            "UPDATE users SET total_reports = total_reports + 1, total_points = total_points + %s "
+            "WHERE id = %s RETURNING total_points",
+            (POIN_LAPORAN + POIN_TEMUAN * len(temuan), user_id),
+        ).fetchone()
+        conn.execute("UPDATE users SET badge = %s WHERE id = %s", (lencana(poin), user_id))
+    return segment_id
+
+
 def _status(report_id: str, status: str) -> None:
     with psycopg.connect(DATABASE_URL) as conn:
         conn.execute(
@@ -139,29 +222,9 @@ def proses_laporan(report_id: str, storage_path: str) -> dict:
                 "WHERE i.report_id = r.id AND r.id = %s RETURNING i.id, ST_X(r.geom), ST_Y(r.geom)",
                 (f"s3://{bucket}/{anon_key}", report_id),
             ).fetchone()
-            segment_id = cocokkan_ruas(conn, lon, lat)
             temuan = temuan_dari_hasil(hasil, anon.shape[:2])
-            for t in temuan:
-                conn.execute(
-                    "INSERT INTO findings (image_id, segment_id, kelas, bbox, confidence, keparahan, lebar_bebas_m, geom) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
-                    (
-                        image_id,
-                        segment_id,
-                        t["kelas"],
-                        t["bbox"],
-                        t["confidence"],
-                        t["keparahan"],
-                        hasil["lebar_bebas_m"],
-                        lon,
-                        lat,
-                    ),
-                )
-            if segment_id is not None:  # tanpa temuan pun ruas dianggap sudah diaudit
-                hitung_ulang_skor(conn, segment_id)
-            conn.execute(
-                "UPDATE reports SET status = 'done', segment_id = %s WHERE id = %s",
-                (segment_id, report_id),
+            segment_id = simpan_hasil(
+                conn, report_id, image_id, lon, lat, temuan, hasil["lebar_bebas_m"], hasil["estimasi"]
             )
     except Exception:
         _status(report_id, "failed")

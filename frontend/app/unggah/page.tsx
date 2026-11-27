@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
-import { useDemo } from "@/components/DemoProvider";
+import { useSession } from "@/components/Session";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import {
   KELAS_LABEL,
@@ -13,7 +13,7 @@ import {
   type HasilJob,
 } from "@/lib/api";
 import { PROFIL_LABEL } from "@/lib/data";
-import { formatNumber, levelFor } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 
 type Step = 0 | 1 | 2;
 type Lokasi = { lat: string; lon: string; info: string };
@@ -28,7 +28,7 @@ const TONE: Record<string, "safe" | "warn" | "danger"> = {
 };
 
 export default function UploadPage() {
-  const { user, points, submitReport } = useDemo();
+  const { user, refresh } = useSession();
   const [step, setStep] = useState<Step>(0);
   const [file, setFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -39,6 +39,7 @@ export default function UploadPage() {
   const [ruas, setRuas] = useState<DetailRuas | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const batal = useRef(false);
+  const poinAwal = useRef(0);
 
   const cariLokasi = () => {
     if (!navigator.geolocation) {
@@ -96,11 +97,13 @@ export default function UploadPage() {
     }
     setError(null);
     setStep(1);
+    poinAwal.current = user?.total_points ?? 0;
     try {
       const form = new FormData();
       form.append("foto", file);
       form.append("lat", String(lat));
       form.append("lon", String(lon));
+      if (user) form.append("user_id", user.id);
       const { job_id } = await getJson<{ job_id: string }>("/reports", { method: "POST", body: form });
       // ponytail: polling 1 detik; ganti SSE/WebSocket bila antrean ramai
       for (let i = 0; i < 90 && !batal.current; i++) {
@@ -108,7 +111,7 @@ export default function UploadPage() {
         if (job.status === "SUCCESS" && job.hasil) {
           setHasil(job.hasil);
           if (job.hasil.segment_id) setRuas(await getJson<DetailRuas>(`/segments/${job.hasil.segment_id}/score`));
-          submitReport();
+          await refresh(); // poin & lencana dihitung worker di DB
           setStep(2);
           return;
         }
@@ -287,9 +290,9 @@ export default function UploadPage() {
 
               {user ? (
                 <div className="points-box">
-                  <div className="points-value">+25 poin</div>
+                  <div className="points-value">+{formatNumber(user.total_points - poinAwal.current)} poin</div>
                   <div className="points-total">
-                    Total: <strong>{formatNumber(points)} poin</strong> · {levelFor(points)}
+                    Total: <strong>{formatNumber(user.total_points)} poin</strong> · {user.badge}
                   </div>
                 </div>
               ) : (

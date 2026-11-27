@@ -14,11 +14,6 @@ export function scoreTextColor(score: number): string {
   return score >= 50 && score < 75 ? "#2F2F2F" : "#fff";
 }
 
-export function levelFor(points: number): string {
-  const level = [...LEVELS].reverse().find((item) => points >= item.min);
-  return level?.name ?? LEVELS[0].name;
-}
-
 export function nextLevelFor(points: number) {
   return LEVELS.find((item) => item.min > points) ?? null;
 }

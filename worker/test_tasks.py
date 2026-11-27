@@ -154,3 +154,22 @@ def test_gambar_rusak_gagal_dan_asli_tetap_dihapus():
             "SELECT status FROM reports WHERE id = %s", (rid,)
         ).fetchone() == ("failed",)
         c.execute("DELETE FROM reports WHERE id = %s", (rid,))
+
+
+def test_ringkasan_dan_lencana():
+    t = [{"kelas": "motor_parkir"}, {"kelas": "motor_parkir"}, {"kelas": "pkl"}]
+    assert tasks.ringkasan(t, 1.24, False) == "Terdeteksi 2 motor parkir dan 1 lapak PKL. Lebar bebas sekitar 1,2 m."
+    assert tasks.ringkasan([], 3.0, True) == "Tidak ada halangan terdeteksi."
+    assert [tasks.lencana(p) for p in (0, 499, 500, 2000)] == [
+        "Pejalan",
+        "Pejalan",
+        "Penjaga Trotoar",
+        "Duta Aksesibilitas",
+    ]
+
+
+def test_skor_laporan_abaikan_guiding_block():
+    gb = {"kelas": "guiding_block", "keparahan": 1, "confidence": 0.9}
+    motor = {"kelas": "motor_parkir", "keparahan": 2, "confidence": 0.9}
+    assert tasks.skor_laporan([gb]) == 100
+    assert tasks.skor_laporan([gb, motor]) < 100

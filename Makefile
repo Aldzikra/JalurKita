@@ -17,6 +17,10 @@ export DB_PORT REDIS_PORT MINIO_PORT MINIO_CONSOLE_PORT API_PORT POSTGRES_PASSWO
 VENV := .venv
 PY := $(VENV)/bin/python
 YUNET_URL := https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
+# detektor plat YOLOv9 (open-image-models, lisensi MIT)
+PLAT_URL := https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx
+# Bandung pusat (Asia Afrika, Braga, Riau, Dago, Cihampelas) sampai Jl. Terusan Buah Batu
+BBOX_BANDUNG := 107.596,-6.975,107.650,-6.884
 
 # env untuk menjalankan api/worker/tes di host terhadap layanan docker
 export DATABASE_URL := postgresql://jalurkita:$(POSTGRES_PASSWORD)@localhost:$(DB_PORT)/jalurkita
@@ -47,10 +51,13 @@ frontend/node_modules: frontend/package-lock.json
 	cd frontend && npm ci
 	@touch $@
 
-models: ml/models/wajah.onnx ## unduh model wajah YuNet (model lain lihat ml/README.md)
+models: ml/models/wajah.onnx ml/models/plat.onnx ## unduh detektor wajah (YuNet) + plat (YOLOv9) untuk anonimisasi
 
 ml/models/wajah.onnx:
 	curl -fL -o $@ $(YUNET_URL)
+
+ml/models/plat.onnx:
+	curl -fL -o $@ $(PLAT_URL)
 
 run: infra ## start dev stack: db + redis + minio + api + worker + web
 	docker compose up -d --build
@@ -95,7 +102,9 @@ import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 dataset-buahbatu: $(VENV) ## unduh foto Mapillary sekitar Buahbatu ke ml/data/raw (butuh MAPILLARY_TOKEN)
 	$(PY) scripts/dataset_mapillary.py $(if $(MAKS),--maks $(MAKS))
 
-seed: $(VENV) ## seed data dasar: tenant, users, api_keys (tanpa geometry)
+seed: $(VENV) models ## seed 5 pengguna + laporan contoh Bandung (foto Wikimedia Commons); butuh `make infra`
+	@$(PSQL) -tAc "SELECT 1 FROM segments WHERE kota = 'bandung' LIMIT 1" | grep -q 1 || \
+		$(PY) scripts/import_osm.py --kota bandung --bbox $(BBOX_BANDUNG)
 	$(PY) scripts/seed_db.py
 
 clean: ## hapus venv dan cache (data docker tetap)

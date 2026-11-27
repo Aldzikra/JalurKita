@@ -7,6 +7,7 @@ from typing import Literal
 import psycopg
 from celery import Celery
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from pydantic import BaseModel
 from minio import Minio
 from psycopg.rows import dict_row
 
@@ -49,6 +50,8 @@ def buat_laporan(
     lat: float = Form(..., ge=-90, le=90),
     lon: float = Form(..., ge=-180, le=180),
     sumber: Literal["warga", "dashcam", "streetview"] = Form("warga"),
+    # ponytail: user_id dipercaya dari klien sampai auth JWT (T12); ganti dengan id dari token
+    user_id: uuid.UUID | None = Form(None),
 ):
     if foto.content_type not in ("image/jpeg", "image/png"):
         raise HTTPException(415, "Hanya JPEG/PNG")
@@ -62,10 +65,12 @@ def buat_laporan(
     # ponytail: koneksi per request, ganti psycopg_pool bila throughput jadi masalah
     # tenant_id NULL sampai auth ada (T12)
     with psycopg.connect(DATABASE_URL) as conn:
+        if user_id and not conn.execute("SELECT 1 FROM users WHERE id = %s", (user_id,)).fetchone():
+            raise HTTPException(422, "Pengguna tidak ditemukan")
         conn.execute(
-            "INSERT INTO reports (id, sumber, geom) "
-            "VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
-            (report_id, sumber, lon, lat),
+            "INSERT INTO reports (id, sumber, user_id, geom) "
+            "VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+            (report_id, sumber, user_id, lon, lat),
         )
         conn.execute(
             "INSERT INTO images (report_id, storage_path) VALUES (%s, %s)",
@@ -197,20 +202,30 @@ def skor_ruas(segment_id: int, profil: Profil | None = None):
 ZONA = "Asia/Jakarta"
 
 
+# Baris laporan + pelapor. Nama/avatar/id disembunyikan bila pengguna memilih anonim.
+LAPORAN_SQL = (
+    "SELECT r.id, r.sumber, r.status, r.created_at, ST_X(r.geom) AS lon, ST_Y(r.geom) AS lat, "
+    "r.segment_id, COALESCE(r.road_name, s.nama) AS nama, s.kota, r.accessibility_score, "
+    "r.ai_summary, i.blurred AS ada_foto, i.atribusi, "
+    "COALESCE((SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.image_id = i.id), '{}') AS kelas, "
+    "CASE WHEN u.show_name THEN u.id END AS reporter_id, "
+    "CASE WHEN u.show_name THEN u.full_name END AS reporter_name, "
+    "CASE WHEN u.show_name THEN u.avatar_url END AS reporter_avatar, "
+    "u.badge AS reporter_badge, u.total_points AS reporter_points "
+    "FROM reports r JOIN images i ON i.report_id = r.id "
+    "LEFT JOIN segments s ON s.id = r.segment_id "
+    "LEFT JOIN users u ON u.id = r.user_id "
+)
+
+
 @app.get("/v1/reports")
-def laporan_terbaru(limit: int = Query(12, ge=1, le=50), profil: Profil = "kursi_roda"):
-    """Laporan terbaru (gagal disembunyikan) + ruas, skor profil, dan kelas temuan."""
+def laporan_terbaru(limit: int = Query(12, ge=1, le=50), user_id: uuid.UUID | None = None):
+    """Laporan terbaru (gagal disembunyikan); `user_id` untuk riwayat satu pelapor."""
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         return conn.execute(
-            "SELECT r.id, r.sumber, r.status, r.created_at, ST_X(r.geom) AS lon, ST_Y(r.geom) AS lat, "
-            "r.segment_id, s.nama, s.kota, sc.skor, sc.kategori, i.blurred AS ada_foto, "
-            "COALESCE((SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.image_id = i.id), "
-            "'{}') AS kelas "
-            "FROM reports r JOIN images i ON i.report_id = r.id "
-            "LEFT JOIN segments s ON s.id = r.segment_id "
-            "LEFT JOIN segment_scores sc ON sc.segment_id = r.segment_id AND sc.profil = %(p)s "
-            "WHERE r.status <> 'failed' ORDER BY r.created_at DESC LIMIT %(n)s",
-            {"p": profil, "n": limit},
+            LAPORAN_SQL + "WHERE r.status <> 'failed' AND (%(u)s::uuid IS NULL OR r.user_id = %(u)s) "
+            "ORDER BY r.created_at DESC LIMIT %(n)s",
+            {"u": user_id, "n": limit},
         ).fetchall()
 
 
@@ -238,20 +253,13 @@ def foto_laporan(report_id: uuid.UUID):
     )
 
 
-def _ruas_sorotan(
-    conn: psycopg.Connection, profil: str, terbaik: bool, sejak: str | None
-) -> dict | None:
-    """Ruas skor tertinggi/terendah yang dihitung sejak interval `sejak` (None = kapan pun)."""
+def _laporan_sorotan(conn: psycopg.Connection, terbaik: bool, sejak: str | None) -> dict | None:
+    """Laporan selesai dengan skor tertinggi/terendah sejak interval `sejak` (None = kapan pun)."""
     return conn.execute(
-        "SELECT sc.segment_id, s.nama, s.kota, sc.skor, sc.kategori, sc.dihitung_pada, "
-        "(SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.segment_id = s.id) AS kelas, "
-        "(SELECT r.id FROM reports r JOIN images i ON i.report_id = r.id "
-        " WHERE r.segment_id = s.id AND i.blurred ORDER BY r.created_at DESC LIMIT 1) AS report_id "
-        "FROM segment_scores sc JOIN segments s ON s.id = sc.segment_id "
-        "WHERE sc.profil = %(p)s "
-        "AND (%(sejak)s::interval IS NULL OR sc.dihitung_pada >= now() - %(sejak)s::interval) "
-        "ORDER BY sc.skor * %(arah)s DESC, sc.dihitung_pada DESC LIMIT 1",
-        {"p": profil, "sejak": sejak, "arah": 1 if terbaik else -1},
+        LAPORAN_SQL + "WHERE r.status = 'done' AND r.accessibility_score IS NOT NULL AND i.blurred "
+        "AND (%(sejak)s::interval IS NULL OR r.created_at >= now() - %(sejak)s::interval) "
+        "ORDER BY r.accessibility_score * %(arah)s DESC, r.created_at DESC LIMIT 1",
+        {"sejak": sejak, "arah": 1 if terbaik else -1},
     ).fetchone()
 
 
@@ -290,13 +298,13 @@ def statistik(profil: Profil = "kursi_roda"):
         ).fetchall()
         # sorotan: 24 jam terakhir; bila kosong, sepanjang waktu
         sejak = "24 hours"
-        terbaik = _ruas_sorotan(conn, profil, True, sejak)
+        terbaik = _laporan_sorotan(conn, True, sejak)
         if not terbaik:
             sejak = None
-            terbaik = _ruas_sorotan(conn, profil, True, sejak)
-        terburuk_1 = _ruas_sorotan(conn, profil, False, sejak)
-    if terbaik and terburuk_1 and terbaik["segment_id"] == terburuk_1["segment_id"]:
-        terburuk_1 = None  # hanya satu ruas diaudit
+            terbaik = _laporan_sorotan(conn, True, sejak)
+        terburuk_1 = _laporan_sorotan(conn, False, sejak)
+    if terbaik and terburuk_1 and terbaik["id"] == terburuk_1["id"]:
+        terburuk_1 = None  # hanya satu laporan
     return {
         **ringkas,
         **skor,
@@ -308,3 +316,65 @@ def statistik(profil: Profil = "kursi_roda"):
             "terburuk": terburuk_1,
         },
     }
+
+
+# ---------- pengguna ----------
+# ponytail: tanpa auth (T12) siapa pun bisa membaca profil publik & mengubah show_name;
+# batasi ke pemilik token saat JWT ada
+
+
+PENGGUNA_SQL = (
+    "SELECT id, full_name, avatar_url, total_reports, total_points, badge, show_name, created_at, "
+    "rank() OVER (ORDER BY total_points DESC, total_reports DESC) AS peringkat "
+    "FROM users WHERE role IN ('warga', 'relawan') "
+)
+
+
+def _publik(u: dict) -> dict:
+    if not u["show_name"]:
+        u = {**u, "full_name": None, "avatar_url": None}
+    return u
+
+
+@app.get("/v1/users/leaderboard")
+def papan_peringkat(limit: int = Query(20, ge=1, le=100)):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        rows = conn.execute(PENGGUNA_SQL + "ORDER BY peringkat, created_at LIMIT %s", (limit,)).fetchall()
+    # id disembunyikan untuk pengguna anonim agar tidak bisa ditelusuri ke profilnya
+    return [{**_publik(u), "id": u["id"] if u["show_name"] else None} for u in rows]
+
+
+@app.get("/v1/users/lookup")
+def cari_pengguna(email: str):
+    """Masuk demo: cari id dari email. Diganti login JWT di T12."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute("SELECT id FROM users WHERE lower(email) = lower(%s)", (email.strip(),)).fetchone()
+    if not row:
+        raise HTTPException(404, "Email belum terdaftar")
+    return {"id": row[0]}
+
+
+@app.get("/v1/users/{user_id}")
+def profil_pengguna(user_id: uuid.UUID):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        u = conn.execute("SELECT * FROM (" + PENGGUNA_SQL + ") p WHERE id = %s", (user_id,)).fetchone()
+        if not u:
+            raise HTTPException(404, "Pengguna tidak ditemukan")
+        u["ruas_dilaporkan"] = conn.execute(
+            "SELECT count(DISTINCT segment_id) FROM reports WHERE user_id = %s", (user_id,)
+        ).fetchone()["count"]
+    return u
+
+
+class UbahPengguna(BaseModel):
+    show_name: bool
+
+
+@app.patch("/v1/users/{user_id}")
+def ubah_pengguna(user_id: uuid.UUID, body: UbahPengguna):
+    with psycopg.connect(DATABASE_URL) as conn:
+        if not conn.execute(
+            "UPDATE users SET show_name = %s WHERE id = %s RETURNING id", (body.show_name, user_id)
+        ).fetchone():
+            raise HTTPException(404, "Pengguna tidak ditemukan")
+    return {"id": user_id, "show_name": body.show_name}

@@ -2,7 +2,7 @@
 
 Model ONNX dimuat dari MODEL_DIR:
 - wajah.onnx      YuNet (opencv_zoo, face_detection_yunet_2023mar.onnx)
-- plat.onnx       YOLO ekspor ultralytics, satu kelas plat nomor
+- plat.onnx       YOLOv9 plat nomor end2end (open-image-models, MIT), satu kelas
 - detector.onnx   YOLO ekspor ultralytics, kelas = KELAS_MVP
 - segformer.onnx  SegFormer Cityscapes (logits 1xCxhxw), kelas 1 = sidewalk
 
@@ -157,9 +157,36 @@ def dekode_yolo(
 def _yolo(
     sesi: ort.InferenceSession, img: np.ndarray, kelas: list[str], conf: float = 0.25
 ) -> list[Deteksi]:
-    x, r, pad = letterbox(img)
-    out = sesi.run(None, {sesi.get_inputs()[0].name: x})[0][0]
-    return dekode_yolo(out, r, pad, kelas, img.shape[:2], conf)
+    ukuran = sesi.get_inputs()[0].shape[-1]
+    x, r, pad = letterbox(img, ukuran if isinstance(ukuran, int) else 640)
+    out = sesi.run(None, {sesi.get_inputs()[0].name: x})[0]
+    if out.ndim == 2 and out.shape[1] == 7:  # ekspor end2end (NMS di dalam model)
+        return dekode_end2end(out, r, pad, kelas, img.shape[:2], conf)
+    return dekode_yolo(out[0], r, pad, kelas, img.shape[:2], conf)
+
+
+def dekode_end2end(
+    out: np.ndarray,
+    r: float,
+    pad: tuple[int, int],
+    kelas: list[str],
+    ukuran_img: tuple[int, int],
+    conf: float = 0.25,
+) -> list[Deteksi]:
+    """Keluaran (N, 7): batch, x1, y1, x2, y2, id kelas, skor (mis. open-image-models YOLOv9)."""
+    h, w = ukuran_img
+    hasil = []
+    for _, x1, y1, x2, y2, k, skor in out:
+        if skor < conf:
+            continue
+        bbox = (
+            float(np.clip((x1 - pad[0]) / r, 0, w)),
+            float(np.clip((y1 - pad[1]) / r, 0, h)),
+            float(np.clip((x2 - pad[0]) / r, 0, w)),
+            float(np.clip((y2 - pad[1]) / r, 0, h)),
+        )
+        hasil.append(Deteksi(kelas[int(k)], bbox, float(skor)))
+    return hasil
 
 
 def deteksi_objek(img: np.ndarray) -> list[Deteksi]:

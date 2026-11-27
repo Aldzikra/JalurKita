@@ -8,17 +8,6 @@ export const API = "/api/v1";
 
 export type Kategori = "hijau" | "kuning" | "merah";
 
-export type RuasSorotan = {
-  segment_id: number;
-  nama: string | null;
-  kota: string;
-  skor: number;
-  kategori: Kategori;
-  dihitung_pada: string;
-  kelas: string[] | null;
-  report_id: string | null;
-};
-
 export type Statistik = {
   total: number;
   hari_ini: number;
@@ -31,7 +20,7 @@ export type Statistik = {
   merah: number;
   harian: { tanggal: string; jumlah: number }[];
   terburuk: { segment_id: number; nama: string | null; kota: string; skor: number; laporan: number }[];
-  sorotan: { hari_ini: boolean; terbaik: RuasSorotan | null; terburuk: RuasSorotan | null };
+  sorotan: { hari_ini: boolean; terbaik: Laporan | null; terburuk: Laporan | null };
 };
 
 export type Laporan = {
@@ -44,10 +33,29 @@ export type Laporan = {
   segment_id: number | null;
   nama: string | null;
   kota: string | null;
-  skor: number | null;
-  kategori: Kategori | null;
+  accessibility_score: number | null;
+  ai_summary: string | null;
   ada_foto: boolean;
+  atribusi: string | null;
   kelas: string[];
+  reporter_id: string | null;
+  reporter_name: string | null;
+  reporter_avatar: string | null;
+  reporter_badge: string | null;
+  reporter_points: number | null;
+};
+
+export type Pengguna = {
+  id: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  total_reports: number;
+  total_points: number;
+  badge: string;
+  show_name: boolean;
+  created_at: string;
+  peringkat: number;
+  ruas_dilaporkan?: number;
 };
 
 export type Deteksi = { kelas: string; bbox: [number, number, number, number]; confidence: number };
@@ -77,6 +85,9 @@ export const KELAS_LABEL: Record<string, string> = {
   lubang_rusak: "Lubang / paving rusak",
   guiding_block: "Guiding block",
   lebar_sempit: "Lebar bebas sempit",
+  curb_ramp: "Ramp kursi roda",
+  sampah: "Sampah",
+  konstruksi: "Konstruksi",
 };
 
 export const fotoUrl = (reportId: string) => `${API}/reports/${reportId}/foto`;

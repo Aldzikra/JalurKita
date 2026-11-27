@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { Reveal } from "@/components/Motion";
+import { Avatar } from "@/components/Reporter";
 import { KELAS_LABEL, fotoUrl, namaRuas, useApi, waktuRelatif, type Laporan } from "@/lib/api";
 
 const STATUS = {
@@ -11,14 +12,17 @@ const STATUS = {
   done: { label: "Selesai", cls: "status-done" },
 } as const;
 
-export function RecentReports() {
-  const { data, error, loading } = useApi<Laporan[]>("/reports?limit=8", 15_000);
+export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: string; judul?: string }) {
+  const { data, error, loading } = useApi<Laporan[]>(
+    `/reports?limit=8${userId ? `&user_id=${userId}` : ""}`,
+    15_000,
+  );
 
   return (
     <>
       <Reveal className="section-head">
         <h2 className="section-title">
-          Laporan terbaru <span className="live-dot" aria-hidden="true" />
+          {judul} <span className="live-dot" aria-hidden="true" />
         </h2>
         <Link href="/unggah" className="btn btn-outline btn-sm">
           Kirim laporan
@@ -56,16 +60,20 @@ export function RecentReports() {
                     </div>
                   )}
                   <span className={`status-pill ${st.cls}`}>{st.label}</span>
+                  {r.atribusi && <span className="photo-credit">{r.atribusi}</span>}
                 </div>
                 <div className="recent-body">
                   <div className="recent-head">
                     <strong className="recent-name">{namaRuas(r)}</strong>
-                    {r.skor != null && <ScoreBadge score={Math.round(r.skor)} />}
+                    {r.accessibility_score != null && <ScoreBadge score={Math.round(r.accessibility_score)} />}
                   </div>
-                  <div className="recent-meta">
-                    {r.kota ? `${r.kota} · ` : ""}
-                    {waktuRelatif(r.created_at)}
+                  <div className="recent-meta recent-reporter">
+                    <Avatar src={r.reporter_avatar} name={r.reporter_name} size={22} />
+                    <span>
+                      {r.reporter_name ?? "Warga anonim"} · {waktuRelatif(r.created_at)}
+                    </span>
                   </div>
+                  {r.ai_summary && <p className="recent-summary">{r.ai_summary}</p>}
                   {r.status === "done" && (
                     <div className="chip-row recent-chips">
                       {r.kelas.length ? (

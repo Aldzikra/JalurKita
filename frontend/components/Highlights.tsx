@@ -1,64 +1,40 @@
 "use client";
 
 import Link from "next/link";
-import { ScoreBadge } from "@/components/ScoreBadge";
 import { Reveal } from "@/components/Motion";
-import { KELAS_LABEL, fotoUrl, namaRuas, useApi, waktuRelatif, type RuasSorotan, type Statistik } from "@/lib/api";
+import { Reporter } from "@/components/Reporter";
+import { ScoreBadge } from "@/components/ScoreBadge";
+import { KELAS_LABEL, fotoUrl, namaRuas, useApi, waktuRelatif, type Laporan, type Statistik } from "@/lib/api";
 
-const AvatarAnonim = () => (
-  <span className="avatar avatar-muted" aria-hidden="true">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4A4A4A" strokeWidth="2">
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21c1-4 4-6 8-6s7 2 8 6" />
-    </svg>
-  </span>
-);
-
-function KartuSorotan({ ruas, jenis, delay }: { ruas: RuasSorotan; jenis: "terbaik" | "terburuk"; delay: number }) {
+function KartuSorotan({ lap, jenis, delay }: { lap: Laporan; jenis: "terbaik" | "terburuk"; delay: number }) {
   const baik = jenis === "terbaik";
-  const kelas = (ruas.kelas ?? []).filter((k) => k !== "guiding_block" || !baik);
   return (
     <Reveal as="article" className="highlight-card lift" delay={delay}>
-      <div className={`scene ${baik ? "scene-best" : "scene-worst"}`} aria-hidden="true">
-        {ruas.report_id ? (
-          // eslint-disable-next-line @next/next/no-img-element -- foto dari API, ukuran bebas
-          <img className="scene-photo" src={fotoUrl(ruas.report_id)} alt="" loading="lazy" />
-        ) : (
-          <>
-            <div className={`walk ${baik ? "walk-best" : "walk-worst"}`} />
-            {baik ? (
-              <div className="scene-path" />
-            ) : (
-              <>
-                <div className="bbox bbox-danger bbox-worst-1" />
-                <div className="bbox bbox-danger bbox-worst-2" />
-              </>
-            )}
-          </>
-        )}
-        <span className="scene-scan" />
+      <div className={`scene ${baik ? "scene-best" : "scene-worst"}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API */}
+        <img className="scene-photo" src={fotoUrl(lap.id)} alt={`Trotoar ${namaRuas(lap)}`} loading="lazy" />
+        <span className="scene-scan" aria-hidden="true" />
+        {lap.atribusi && <span className="photo-credit">{lap.atribusi}</span>}
       </div>
       <div className="highlight-body">
         <div className="highlight-head">
-          <span className={`highlight-label ${baik ? "safe-text" : "danger-text"}`}>
-            Trotoar {jenis}
-          </span>
-          <ScoreBadge score={Math.round(ruas.skor)} large />
+          <span className={`highlight-label ${baik ? "safe-text" : "danger-text"}`}>Trotoar {jenis}</span>
+          {lap.accessibility_score != null && <ScoreBadge score={Math.round(lap.accessibility_score)} large />}
         </div>
         <Link href="/peta" className="display highlight-name">
-          {namaRuas(ruas)}
+          {namaRuas(lap)}
         </Link>
         <p className="highlight-features">
-          {kelas.length
-            ? kelas.map((k) => KELAS_LABEL[k] ?? k).join(" · ")
-            : "Tidak ada halangan terdeteksi"}
+          {lap.kelas.length ? lap.kelas.map((k) => KELAS_LABEL[k] ?? k).join(" · ") : "Tidak ada halangan terdeteksi"}
         </p>
-        <div className="reporter">
-          <AvatarAnonim />
-          <span>
-            Dilaporkan oleh <strong>warga anonim</strong> · {ruas.kota} · {waktuRelatif(ruas.dihitung_pada)}
-          </span>
-        </div>
+        {lap.ai_summary && <p className="ai-summary">{lap.ai_summary}</p>}
+        <Reporter
+          name={lap.reporter_name}
+          avatar={lap.reporter_avatar}
+          badge={lap.reporter_badge}
+          points={lap.reporter_points}
+          extra={waktuRelatif(lap.created_at)}
+        />
       </div>
     </Reveal>
   );
@@ -82,13 +58,13 @@ export function Highlights() {
       {error && <p className="empty-note">{error}</p>}
       {s && !s.terbaik && (
         <Reveal className="empty-card">
-          Belum ada ruas yang diaudit. <Link href="/unggah">Kirim laporan pertama</Link> untuk mengisi sorotan.
+          Belum ada laporan yang selesai dianalisis. <Link href="/unggah">Kirim laporan pertama</Link>.
         </Reveal>
       )}
       {s?.terbaik && (
         <div className="highlight-grid carousel">
-          <KartuSorotan ruas={s.terbaik} jenis="terbaik" delay={0} />
-          {s.terburuk && <KartuSorotan ruas={s.terburuk} jenis="terburuk" delay={120} />}
+          <KartuSorotan lap={s.terbaik} jenis="terbaik" delay={0} />
+          {s.terburuk && <KartuSorotan lap={s.terburuk} jenis="terburuk" delay={120} />}
         </div>
       )}
     </>

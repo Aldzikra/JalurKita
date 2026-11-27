@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BrandMark } from "@/components/Brand";
-import { useDemo } from "@/components/DemoProvider";
+import { Avatar } from "@/components/Reporter";
+import { useSession } from "@/components/Session";
 import { formatNumber } from "@/lib/format";
 
 const NAV = [
@@ -16,7 +17,7 @@ const NAV = [
 
 export function Header() {
   const pathname = usePathname();
-  const { user, points } = useDemo();
+  const { user } = useSession();
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -46,7 +47,8 @@ export function Header() {
 
         {user ? (
           <Link href="/papan-peringkat" className="btn auth-user">
-            @{user} · {formatNumber(points)} poin
+            <Avatar src={user.avatar_url} name={user.full_name} size={24} />
+            {user.full_name?.split(" ")[0] ?? "Anonim"} · {formatNumber(user.total_points)} poin
           </Link>
         ) : (
           <Link href="/masuk" className="btn btn-dark auth-login">

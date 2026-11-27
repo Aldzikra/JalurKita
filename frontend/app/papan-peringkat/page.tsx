@@ -1,24 +1,28 @@
 "use client";
 
-import { useDemo } from "@/components/DemoProvider";
+import type { CSSProperties } from "react";
+import { Reveal } from "@/components/Motion";
+import { Avatar } from "@/components/Reporter";
+import { useSession } from "@/components/Session";
+import { useApi, type Pengguna } from "@/lib/api";
 import { EARN_RULES, LEVELS } from "@/lib/data";
-import { formatNumber, levelFor } from "@/lib/format";
-import { buildLeaderboard } from "@/lib/leaderboard";
+import { formatNumber } from "@/lib/format";
 
 export default function LeaderboardPage() {
-  const { user, points } = useDemo();
-  const rows = buildLeaderboard(user, points);
+  const { user } = useSession();
+  const { data: rows, error } = useApi<Pengguna[]>("/users/leaderboard", 30_000);
 
   return (
     <>
       <h1 className="page-title">Papan peringkat</h1>
       <p className="page-lead">
-        Minggu ini di Bandung. Poin berasal dari apa yang diverifikasi AI, bukan dari
-        penilaian sendiri.
+        Pelapor di Bandung. Poin berasal dari apa yang diverifikasi AI, bukan dari penilaian
+        sendiri.
       </p>
 
       <div className="row">
-        <div className="card scroll-x table-card">
+        <Reveal className="card scroll-x table-card">
+          {error && <p className="empty-note">{error}</p>}
           <table>
             <thead>
               <tr>
@@ -30,20 +34,27 @@ export default function LeaderboardPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={`${row.rank}-${row.name ?? "anonim"}`} className={row.isYou ? "is-you" : undefined}>
-                  <td style={{ fontWeight: 700 }}>{row.rank}</td>
+              {rows?.map((row, i) => (
+                <tr
+                  key={row.id ?? `anonim-${i}`}
+                  className={`row-in${row.id && row.id === user?.id ? " is-you" : ""}`}
+                  style={{ "--i": i } as CSSProperties}
+                >
+                  <td style={{ fontWeight: 700 }}>{row.peringkat}</td>
                   <td style={{ fontWeight: 600 }}>
-                    {row.name ? `@${row.name}` : "Nama disamarkan"}
+                    <span className="leader-name">
+                      <Avatar src={row.avatar_url} name={row.full_name} size={28} />
+                      {row.full_name ?? "Nama disamarkan"}
+                    </span>
                   </td>
-                  <td>{levelFor(row.points)}</td>
-                  <td>{row.reports}</td>
-                  <td style={{ fontWeight: 700 }}>{formatNumber(row.points)}</td>
+                  <td>{row.badge}</td>
+                  <td>{row.total_reports}</td>
+                  <td style={{ fontWeight: 700 }}>{formatNumber(row.total_points)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </Reveal>
 
         <div className="board-side">
           <div className="card board-dark">

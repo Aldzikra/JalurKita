@@ -4,26 +4,14 @@ import Link from "next/link";
 import { Highlights } from "@/components/Highlights";
 import { CountUp, Reveal } from "@/components/Motion";
 import { RecentReports } from "@/components/RecentReports";
-import { ScoreBadge } from "@/components/ScoreBadge";
-import { useDemo } from "@/components/DemoProvider";
-import {
-  BADGES,
-  LOCKED_BADGE,
-  MY_REPORTS,
-  NEW_REPORT,
-} from "@/lib/data";
-import { useApi, type Statistik } from "@/lib/api";
-import {
-  formatNumber,
-  levelFor,
-  levelProgress,
-  nextLevelFor,
-} from "@/lib/format";
-import { buildLeaderboard } from "@/lib/leaderboard";
+import { Avatar } from "@/components/Reporter";
+import { useSession } from "@/components/Session";
+import { useApi, type Pengguna, type Statistik } from "@/lib/api";
+import { formatNumber, levelProgress, nextLevelFor } from "@/lib/format";
 
 export default function HomePage() {
-  const { user } = useDemo();
-  return user ? <UserHome /> : <GuestHome />;
+  const { user } = useSession();
+  return user ? <UserHome user={user} /> : <GuestHome />;
 }
 
 function GuestHome() {
@@ -91,27 +79,22 @@ function GuestHome() {
   );
 }
 
-function UserHome() {
-  const {
-    user,
-    points,
-    hasNewReport,
-    logout,
-  } = useDemo();
-
+function UserHome({ user }: { user: Pengguna }) {
+  const { logout } = useSession();
+  const points = user.total_points;
   const nextLevel = nextLevelFor(points);
   const progress = levelProgress(points);
-  const rank = buildLeaderboard(user, points).find((row) => row.isYou)?.rank;
-  const reports = hasNewReport ? [NEW_REPORT, ...MY_REPORTS] : MY_REPORTS;
-  const reportCount = 61 + (hasNewReport ? 1 : 0);
+  const nama = user.full_name ?? "Pelapor anonim";
 
   return (
     <>
       <section className="hero hero-user">
         <div className="hero-copy">
           <div className="welcome-note">Selamat datang kembali</div>
-          <h1 className="user-name">@{user}</h1>
-          <span className="pill pill-yellow">{levelFor(points)}</span>
+          <h1 className="user-name">
+            <Avatar src={user.avatar_url} name={user.full_name} size={56} /> {nama}
+          </h1>
+          <span className="pill pill-yellow">{user.badge}</span>
           <div className="progress-label">
             {nextLevel
               ? `${formatNumber(points)} / ${formatNumber(nextLevel.min)} poin menuju ${nextLevel.name}`
@@ -139,79 +122,23 @@ function UserHome() {
       </section>
 
       <div className="grid-auto home-stats">
-        <div className="card">
-          <div className="metric-label">Laporan saya</div>
-          <div className="metric">{reportCount}</div>
-        </div>
-        <div className="card">
-          <div className="metric-label">Ruas yang dipetakan pertama</div>
-          <div className="metric">9</div>
-        </div>
-        <div className="card">
-          <div className="metric-label">Tiket kota terpicu</div>
-          <div className="metric metric-danger">7</div>
-        </div>
-        <div className="card">
-          <div className="metric-label">Trotoar diperbaiki</div>
-          <div className="metric metric-safe">3</div>
-        </div>
+        {[
+          { label: "Laporan saya", value: user.total_reports, cls: "" },
+          { label: "Total poin", value: user.total_points, cls: "" },
+          { label: "Peringkat", value: user.peringkat, cls: "metric-safe", prefix: "#" },
+          { label: "Ruas yang saya laporkan", value: user.ruas_dilaporkan ?? 0, cls: "" },
+        ].map((m, i) => (
+          <Reveal key={m.label} className="card lift" delay={i * 80}>
+            <div className="metric-label">{m.label}</div>
+            <div className={`metric ${m.cls}`}>
+              {m.prefix}
+              <CountUp value={m.value} />
+            </div>
+          </Reveal>
+        ))}
       </div>
 
-      <div className="row home-columns">
-        <div className="card scroll-x reports-card">
-          <div className="reports-title">Laporan terbaru saya</div>
-          <table>
-            <thead>
-              <tr>
-                <th>Jalan</th>
-                <th>Tanggal</th>
-                <th>Skor AI</th>
-                <th>Status</th>
-                <th>Poin</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reports.map((report) => (
-                <tr key={`${report.name}-${report.date}`}>
-                  <td style={{ fontWeight: 500 }}>{report.name}</td>
-                  <td style={{ color: "var(--text2)" }}>{report.date}</td>
-                  <td>
-                    <ScoreBadge score={report.score} />
-                  </td>
-                  <td>{report.status}</td>
-                  <td style={{ fontWeight: 600 }}>{report.points}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="home-side">
-          <div className="card badges-card">
-            <div className="badges-title">Lencana</div>
-            <div className="badge-chips">
-              {BADGES.map((badge) => (
-                <span key={badge} className="chip badge-chip">
-                  {badge}
-                </span>
-              ))}
-              <span className="chip badge-chip locked">{LOCKED_BADGE}</span>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="week-title">Minggu ini</div>
-            <div className="week-text">
-              Peringkat <strong>#{rank ?? "—"}</strong> di Bandung · Laporanmu mencakup
-              14 ruas dengan skor rata-rata <strong>54</strong>.
-            </div>
-            <Link className="btn btn-outline btn-sm week-action" href="/papan-peringkat">
-              Buka papan peringkat
-            </Link>
-          </div>
-        </div>
-      </div>
-
+      <RecentReports userId={user.id} judul="Laporan terbaru saya" />
       <Highlights />
       <RecentReports />
     </>
