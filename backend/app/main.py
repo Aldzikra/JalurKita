@@ -6,8 +6,9 @@ from typing import Literal
 
 import psycopg
 from celery import Celery
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from minio import Minio
+from psycopg.rows import dict_row
 
 S3_BUCKET = os.getenv("S3_BUCKET", "jalurkita-foto")
 DATABASE_URL = os.getenv(
@@ -138,7 +139,7 @@ def daftar_ruas(bbox: str, profil: Profil = "kursi_roda"):
     x1, y1, x2, y2 = parse_bbox(bbox)
     with psycopg.connect(DATABASE_URL) as conn:
         rows = conn.execute(
-            "SELECT s.id, s.kota, s.panjang_m, sc.skor, sc.kategori, ST_AsGeoJSON(s.geom)::json "
+            "SELECT s.id, s.kota, s.nama, s.panjang_m, sc.skor, sc.kategori, ST_AsGeoJSON(s.geom)::json "
             "FROM segments s LEFT JOIN segment_scores sc ON sc.segment_id = s.id AND sc.profil = %(p)s "
             "WHERE s.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326) LIMIT %(n)s",
             {"p": profil, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "n": BATAS_BARIS},
@@ -153,12 +154,13 @@ def daftar_ruas(bbox: str, profil: Profil = "kursi_roda"):
                 "properties": {
                     "id": sid,
                     "kota": kota,
+                    "nama": nama,
                     "panjang_m": panjang,
                     "skor": skor,
                     "kategori": kat,
                 },
             }
-            for sid, kota, panjang, skor, kat, geom in rows
+            for sid, kota, nama, panjang, skor, kat, geom in rows
         ],
     }
 
@@ -167,7 +169,7 @@ def daftar_ruas(bbox: str, profil: Profil = "kursi_roda"):
 def skor_ruas(segment_id: int, profil: Profil | None = None):
     with psycopg.connect(DATABASE_URL) as conn:
         seg = conn.execute(
-            "SELECT kota, panjang_m FROM segments WHERE id = %s", (segment_id,)
+            "SELECT kota, panjang_m, nama FROM segments WHERE id = %s", (segment_id,)
         ).fetchone()
         if not seg:
             raise HTTPException(404, "Ruas tidak ditemukan")
@@ -184,8 +186,125 @@ def skor_ruas(segment_id: int, profil: Profil | None = None):
         "segment_id": segment_id,
         "kota": seg[0],
         "panjang_m": seg[1],
+        "nama": seg[2],
         "skor": [
             dict(zip(("profil", "skor", "kategori", "dihitung_pada"), r)) for r in rows
         ],
         "temuan": [{"kelas": k, "jumlah": n} for k, n in temuan],
+    }
+
+
+ZONA = "Asia/Jakarta"
+
+
+@app.get("/v1/reports")
+def laporan_terbaru(limit: int = Query(12, ge=1, le=50), profil: Profil = "kursi_roda"):
+    """Laporan terbaru (gagal disembunyikan) + ruas, skor profil, dan kelas temuan."""
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        return conn.execute(
+            "SELECT r.id, r.sumber, r.status, r.created_at, ST_X(r.geom) AS lon, ST_Y(r.geom) AS lat, "
+            "r.segment_id, s.nama, s.kota, sc.skor, sc.kategori, i.blurred AS ada_foto, "
+            "COALESCE((SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.image_id = i.id), "
+            "'{}') AS kelas "
+            "FROM reports r JOIN images i ON i.report_id = r.id "
+            "LEFT JOIN segments s ON s.id = r.segment_id "
+            "LEFT JOIN segment_scores sc ON sc.segment_id = r.segment_id AND sc.profil = %(p)s "
+            "WHERE r.status <> 'failed' ORDER BY r.created_at DESC LIMIT %(n)s",
+            {"p": profil, "n": limit},
+        ).fetchall()
+
+
+@app.get("/v1/reports/{report_id}/foto")
+def foto_laporan(report_id: uuid.UUID):
+    """Foto teranonimisasi saja; foto mentah tidak pernah dilayani."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT storage_path FROM images WHERE report_id = %s AND blurred",
+            (report_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Foto tidak tersedia")
+    bucket, key = row[0].removeprefix("s3://").split("/", 1)
+    resp = s3().get_object(bucket, key)
+    try:
+        data = resp.read()
+    finally:
+        resp.close()
+        resp.release_conn()
+    return Response(
+        data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+def _ruas_sorotan(
+    conn: psycopg.Connection, profil: str, terbaik: bool, sejak: str | None
+) -> dict | None:
+    """Ruas skor tertinggi/terendah yang dihitung sejak interval `sejak` (None = kapan pun)."""
+    return conn.execute(
+        "SELECT sc.segment_id, s.nama, s.kota, sc.skor, sc.kategori, sc.dihitung_pada, "
+        "(SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.segment_id = s.id) AS kelas, "
+        "(SELECT r.id FROM reports r JOIN images i ON i.report_id = r.id "
+        " WHERE r.segment_id = s.id AND i.blurred ORDER BY r.created_at DESC LIMIT 1) AS report_id "
+        "FROM segment_scores sc JOIN segments s ON s.id = sc.segment_id "
+        "WHERE sc.profil = %(p)s "
+        "AND (%(sejak)s::interval IS NULL OR sc.dihitung_pada >= now() - %(sejak)s::interval) "
+        "ORDER BY sc.skor * %(arah)s DESC, sc.dihitung_pada DESC LIMIT 1",
+        {"p": profil, "sejak": sejak, "arah": 1 if terbaik else -1},
+    ).fetchone()
+
+
+@app.get("/v1/stats")
+def statistik(profil: Profil = "kursi_roda"):
+    """Ringkasan untuk beranda dan dashboard pemerintah."""
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        ringkas = conn.execute(
+            "SELECT count(*) AS total, "
+            "count(*) FILTER (WHERE (created_at AT TIME ZONE %(z)s)::date = (now() AT TIME ZONE %(z)s)::date) "
+            "AS hari_ini, count(*) FILTER (WHERE status = 'done') AS selesai, "
+            "count(*) FILTER (WHERE status = 'failed') AS gagal FROM reports",
+            {"z": ZONA},
+        ).fetchone()
+        skor = conn.execute(
+            "SELECT count(*) AS ruas_diaudit, round(avg(skor)::numeric, 1)::float AS rata_skor, "
+            "count(*) FILTER (WHERE kategori = 'hijau') AS hijau, "
+            "count(*) FILTER (WHERE kategori = 'kuning') AS kuning, "
+            "count(*) FILTER (WHERE kategori = 'merah') AS merah "
+            "FROM segment_scores WHERE profil = %s",
+            (profil,),
+        ).fetchone()
+        harian = conn.execute(
+            "SELECT d::date AS tanggal, count(r.id) AS jumlah "
+            "FROM generate_series((now() AT TIME ZONE %(z)s)::date - 6, (now() AT TIME ZONE %(z)s)::date, "
+            "'1 day') d LEFT JOIN reports r ON (r.created_at AT TIME ZONE %(z)s)::date = d::date "
+            "GROUP BY d ORDER BY d",
+            {"z": ZONA},
+        ).fetchall()
+        terburuk = conn.execute(
+            "SELECT sc.segment_id, s.nama, s.kota, sc.skor, sc.kategori, "
+            "(SELECT count(*) FROM reports r WHERE r.segment_id = s.id) AS laporan "
+            "FROM segment_scores sc JOIN segments s ON s.id = sc.segment_id "
+            "WHERE sc.profil = %s ORDER BY sc.skor ASC, laporan DESC LIMIT 8",
+            (profil,),
+        ).fetchall()
+        # sorotan: 24 jam terakhir; bila kosong, sepanjang waktu
+        sejak = "24 hours"
+        terbaik = _ruas_sorotan(conn, profil, True, sejak)
+        if not terbaik:
+            sejak = None
+            terbaik = _ruas_sorotan(conn, profil, True, sejak)
+        terburuk_1 = _ruas_sorotan(conn, profil, False, sejak)
+    if terbaik and terburuk_1 and terbaik["segment_id"] == terburuk_1["segment_id"]:
+        terburuk_1 = None  # hanya satu ruas diaudit
+    return {
+        **ringkas,
+        **skor,
+        "harian": harian,
+        "terburuk": terburuk,
+        "sorotan": {
+            "hari_ini": sejak is not None,
+            "terbaik": terbaik,
+            "terburuk": terburuk_1,
+        },
     }
