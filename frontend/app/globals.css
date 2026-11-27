@@ -915,21 +915,27 @@ td {
   position: relative;
 }
 
-.map-canvas svg {
+.map-gl {
   width: 100%;
-  display: block;
+  height: 520px;
 }
 
-.map-road {
-  fill: none;
-  stroke-linecap: round;
-  cursor: pointer;
+.map-message {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fff;
+  border-radius: 14px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .legend {
   position: absolute;
   left: 16px;
-  bottom: 16px;
+  top: 16px;
   background: #fff;
   border-radius: 14px;
   padding: 10px 14px;

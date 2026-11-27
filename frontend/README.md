@@ -1,14 +1,14 @@
 # Frontend JalurKita
 
-Slicing prototipe `prototype/index.html` ke Next.js 16 (App Router, TypeScript). Semua
-data masih dummy; belum ada panggilan ke API backend.
+Slicing prototipe `prototype/index.html` ke Next.js 16 (App Router, TypeScript). `/peta`
+memakai data API backend; halaman lain masih data dummy.
 
 ## Menjalankan
 
 ```bash
 cd frontend
 npm install
-npm run dev        # http://localhost:3000
+npm run dev        # http://localhost:3000 (API_URL=http://localhost:8000 default)
 npm run build      # build produksi
 npm run start      # jalankan hasil build
 npm run typecheck  # cek TypeScript
@@ -19,7 +19,7 @@ npm run typecheck  # cek TypeScript
 | Rute | Isi |
 | --- | --- |
 | `/` | Beranda tamu (hero, statistik, sorotan) atau beranda pengguna setelah masuk |
-| `/peta` | Peta SVG ruas trotoar berwarna sesuai skor + panel detail |
+| `/peta` | Peta MapLibre ruas trotoar berwarna sesuai skor (dari API), filter profil, panel detail ruas |
 | `/unggah` | Alur foto → AI menganalisis → hasil (bounding box, skor, lebar bebas) → kirim |
 | `/papan-peringkat` | Peringkat mingguan, cara dapat poin, level |
 | `/statistik` | Dashboard pemerintah: metrik, grafik 7 hari, ruas paling tidak aman |
@@ -55,5 +55,6 @@ prototype/      prototipe HTML asli (acuan visual)
   `#2E7D32`, oranye `#FB8C00`, merah `#D32F2F`; Inter + Space Grotesk via `next/font`.
 - Foto yang dipilih hanya dipakai sebagai object URL di browser untuk pratinjau. Tidak
   ada unggahan ke server pada tahap ini.
-- Langkah berikutnya (T11): ganti peta SVG dengan MapLibre, sambungkan
-  `GET /v1/scores/tiles/...`, `GET /v1/findings`, dan `GET /v1/segments/{id}/score`.
+- `/peta` memanggil `/api/v1/segments?bbox=&profil=` dan `/api/v1/segments/{id}/score`.
+  `/api/*` di-rewrite ke `API_URL` di `next.config.ts`, jadi backend tidak perlu CORS.
+  Basemap dari OpenFreeMap (tanpa API key). Ruas abu-abu = belum diaudit.

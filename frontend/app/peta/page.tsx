@@ -1,22 +1,128 @@
 "use client";
 
-import { useState } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type { GeoJSONSource, Map as MlMap } from "maplibre-gl";
+import { useEffect, useRef, useState } from "react";
 import { ScoreBadge } from "@/components/ScoreBadge";
-import { ROADS } from "@/lib/data";
-import { scoreColor } from "@/lib/format";
+import { PROFIL_LABEL, type Profil } from "@/lib/data";
 
-const BLOCKS = [
-  [40, 40, 180, 120, "#E2E0D8"],
-  [260, 40, 200, 120, "#DCE6D5"],
-  [500, 40, 160, 120, "#E2E0D8"],
-  [40, 200, 180, 220, "#E2E0D8"],
-  [260, 200, 200, 220, "#E2E0D8"],
-  [500, 200, 160, 220, "#DCE6D5"],
-] as const;
+// API dilewatkan lewat rewrite /api → backend (next.config.ts), jadi tanpa CORS
+const API = "/api/v1";
+const PUSAT: [number, number] = [107.6098, -6.9147]; // Bandung
+const ZOOM_MIN_DATA = 13;
+const KELAS_LABEL: Record<string, string> = {
+  motor_parkir: "Motor parkir",
+  pkl: "PKL",
+  lubang_rusak: "Lubang / paving rusak",
+  guiding_block: "Guiding block",
+  lebar_sempit: "Lebar bebas sempit",
+};
+
+type DetailRuas = {
+  segment_id: number;
+  kota: string;
+  panjang_m: number;
+  skor: { profil: Profil; skor: number; kategori: string; dihitung_pada: string }[];
+  temuan: { kelas: string; jumlah: number }[];
+};
 
 export default function MapPage() {
-  const [selectedId, setSelectedId] = useState("asia");
-  const selected = ROADS.find((road) => road.id === selectedId) ?? ROADS[0];
+  const wadah = useRef<HTMLDivElement>(null);
+  const peta = useRef<MlMap | null>(null);
+  const [profil, setProfil] = useState<Profil>("kursi_roda");
+  const profilRef = useRef(profil);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DetailRuas | null>(null);
+
+  async function muatRuas() {
+    const map = peta.current;
+    if (!map) return;
+    if (map.getZoom() < ZOOM_MIN_DATA) {
+      setPesan("Perbesar peta untuk melihat ruas trotoar");
+      return;
+    }
+    const b = map.getBounds();
+    const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(5)).join(",");
+    try {
+      const res = await fetch(`${API}/segments?bbox=${bbox}&profil=${profilRef.current}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const fc = await res.json();
+      (map.getSource("ruas") as GeoJSONSource | undefined)?.setData(fc);
+      setPesan(fc.features.length ? null : "Belum ada ruas di area ini");
+    } catch {
+      setPesan("API tidak terjangkau. Jalankan backend lalu muat ulang.");
+    }
+  }
+
+  async function pilihRuas(id: number) {
+    peta.current?.setFilter("ruas-pilih", ["==", ["id"], id]);
+    const res = await fetch(`${API}/segments/${id}/score`);
+    setDetail(res.ok ? await res.json() : null);
+  }
+
+  useEffect(() => {
+    let batal = false;
+    import("maplibre-gl").then(({ Map }) => {
+      if (batal || !wadah.current) return;
+      const map = new Map({
+        container: wadah.current,
+        style: "https://tiles.openfreemap.org/styles/positron",
+        center: PUSAT,
+        zoom: 15,
+        attributionControl: { compact: true },
+      });
+      peta.current = map;
+      map.on("load", () => {
+        map.addSource("ruas", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        map.addLayer({
+          id: "ruas-pilih",
+          type: "line",
+          source: "ruas",
+          filter: ["==", ["id"], -1],
+          paint: { "line-color": "#2F2F2F", "line-width": 12 },
+        });
+        map.addLayer({
+          id: "ruas",
+          type: "line",
+          source: "ruas",
+          layout: { "line-cap": "round" },
+          paint: {
+            "line-color": [
+              "match",
+              ["get", "kategori"],
+              "hijau", "#2E7D32",
+              "kuning", "#FB8C00",
+              "merah", "#D32F2F",
+              "#9E9E9E",
+            ],
+            "line-width": ["case", ["to-boolean", ["get", "kategori"]], 6, 3],
+          },
+        });
+        map.on("click", "ruas", (e) => {
+          const id = e.features?.[0]?.id;
+          if (typeof id === "number") pilihRuas(id);
+        });
+        map.on("mouseenter", "ruas", () => (map.getCanvas().style.cursor = "pointer"));
+        map.on("mouseleave", "ruas", () => (map.getCanvas().style.cursor = ""));
+        map.on("moveend", muatRuas);
+        muatRuas();
+      });
+    });
+    return () => {
+      batal = true;
+      peta.current?.remove();
+      peta.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    profilRef.current = profil;
+    muatRuas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profil]);
+
+  const skorProfil = detail?.skor.find((s) => s.profil === profil);
 
   return (
     <>
@@ -24,35 +130,13 @@ export default function MapPage() {
 
       <div className="row map-layout">
         <div className="map-canvas">
-          <svg
-            viewBox="0 0 700 460"
-            role="img"
+          <div
+            ref={wadah}
+            className="map-gl"
+            role="region"
             aria-label="Peta kota dengan ruas trotoar berwarna sesuai skor aksesibilitas"
-          >
-            <rect width="700" height="460" fill="#EDEBE4" />
-            {BLOCKS.map((block) => (
-              <rect
-                key={`${block[0]}-${block[1]}`}
-                x={block[0]}
-                y={block[1]}
-                width={block[2]}
-                height={block[3]}
-                rx={10}
-                fill={block[4]}
-              />
-            ))}
-            {ROADS.map((road) => (
-              <path
-                key={road.id}
-                d={road.path}
-                className="map-road"
-                stroke={scoreColor(road.score)}
-                strokeWidth={selectedId === road.id ? 16 : 10}
-                onClick={() => setSelectedId(road.id)}
-              />
-            ))}
-          </svg>
-
+          />
+          {pesan && <div className="map-message" role="status">{pesan}</div>}
           <div className="legend">
             <span>
               <i style={{ background: "var(--safe)" }} />
@@ -66,34 +150,57 @@ export default function MapPage() {
               <i style={{ background: "var(--danger)" }} />
               Berbahaya
             </span>
+            <span>
+              <i style={{ background: "#9E9E9E" }} />
+              Belum diaudit
+            </span>
           </div>
         </div>
 
         <div className="map-side">
-          <div className="map-side-label">Pilih ruas jalan</div>
-          {ROADS.map((road) => (
+          <div className="map-side-label">Profil pengguna</div>
+          {(Object.keys(PROFIL_LABEL) as Profil[]).map((p) => (
             <button
-              key={road.id}
+              key={p}
               type="button"
-              className={`road-btn${selectedId === road.id ? " on" : ""}`}
-              onClick={() => setSelectedId(road.id)}
-              aria-pressed={selectedId === road.id}
+              className={`road-btn${profil === p ? " on" : ""}`}
+              onClick={() => setProfil(p)}
+              aria-pressed={profil === p}
             >
-              <span className="road-btn-name">{road.name}</span>
-              <ScoreBadge score={road.score} />
+              <span className="road-btn-name">{PROFIL_LABEL[p]}</span>
             </button>
           ))}
 
           <div className="card">
-            <div className="map-detail-name">{selected.name}</div>
-            <div className="map-detail-meta">
-              Tingkat risiko: <strong>{selected.risk}</strong> · Lebar bebas:{" "}
-              <strong>{selected.width}</strong>
-            </div>
-            <div className="map-detail-objects">Terdeteksi: {selected.objects}</div>
-            <div className="map-detail-note">
-              {selected.reports} laporan · pembaruan terakhir hari ini
-            </div>
+            {!detail ? (
+              <div className="map-detail-note">Klik ruas di peta untuk melihat skor dan temuan.</div>
+            ) : (
+              <>
+                <div className="map-detail-name">
+                  Ruas #{detail.segment_id}{" "}
+                  {skorProfil && <ScoreBadge score={Math.round(skorProfil.skor)} />}
+                </div>
+                <div className="map-detail-meta">
+                  {detail.kota} · panjang <strong>{Math.round(detail.panjang_m)} m</strong>
+                </div>
+                <div className="map-detail-objects">
+                  {detail.skor.length === 0
+                    ? "Belum diaudit: belum ada laporan pada ruas ini."
+                    : detail.skor.map((s) => `${PROFIL_LABEL[s.profil]} ${Math.round(s.skor)}`).join(" · ")}
+                </div>
+                {detail.temuan.length > 0 && (
+                  <div className="map-detail-objects">
+                    Terdeteksi:{" "}
+                    {detail.temuan.map((t) => `${t.jumlah} ${KELAS_LABEL[t.kelas] ?? t.kelas}`).join(", ")}
+                  </div>
+                )}
+                {skorProfil && (
+                  <div className="map-detail-note">
+                    Dihitung {new Date(skorProfil.dihitung_pada).toLocaleString("id-ID")}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>
