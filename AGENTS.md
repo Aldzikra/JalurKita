@@ -12,14 +12,16 @@ Target: hackathon dan GEMASTIK 2027 (Kota Cerdas). Prioritas sekarang = **MVP en
 
 | Path | Isi | Status |
 | --- | --- | --- |
-| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}` | Menulis `reports` + `images` ke PostGIS (T01); foto masih di disk lokal |
-| `worker/tasks.py` | Celery task `proses_laporan` | Kerangka |
-| `worker/pipeline/cv.py` | Anonimisasi, segmentasi, deteksi, lebar bebas | Segmentasi & deteksi masih placeholder |
+| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score` | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
+| `worker/tasks.py` | Celery task `proses_laporan`: unduh → anonimisasi → simpan `anon/` → hapus mentah → map-matching → findings → skor | Selesai (T02, T07, T08) |
+| `worker/pipeline/cv.py` | Anonimisasi, segmentasi, deteksi, skala, lebar bebas (ONNX dari `MODEL_DIR`) | Kode selesai (T03–T06); tanpa model: blur penuh, segmentasi placeholder, deteksi kosong |
 | `worker/pipeline/scoring.py` | Rumus skor + bobot per profil | Selesai, ada tes |
 | `db/init.sql` | Skema PostgreSQL + PostGIS | Selesai (belum ada migrasi) |
 | `ml/` | Dataset YOLO, skrip latih → `ml/models/detector.onnx` | Belum ada data |
 | `frontend/prototype/` | Prototipe UI interaktif (HTML), acuan visual dan alur pengguna | Selesai |
-| `frontend/`, `mobile/` | Dashboard Next.js, aplikasi Flutter | Belum dibuat; ikuti `frontend/prototype/` |
+| `frontend/` | Dashboard Next.js; `/peta` = MapLibre + API (T11), halaman lain data demo | Berjalan |
+| `scripts/import_osm.py` | Impor ruas pejalan kaki OSM → `segments` (T09) | Selesai |
+| `mobile/` | Aplikasi Flutter | Belum dibuat; ikuti `frontend/prototype/` |
 | `ROADMAP.md` | Fase, status, log perubahan | Diperbarui tiap tugas selesai |
 | `docs/` | Riset, perancangan, panduan agent | Referensi |
 
@@ -37,9 +39,12 @@ Jika kode dan dokumen perancangan bertentangan, ikuti dokumen dan catat perbedaa
 ## Perintah
 
 ```bash
+make help                              # ringkasan: setup, up, infra, api, worker, web, test, import-osm
 docker compose up --build              # seluruh stack
-cd worker && pytest -q                 # tes worker
-cd backend && DATABASE_URL=postgresql://jalurkita:jalurkita@localhost:5432/jalurkita pytest -q  # tes backend (butuh db; pip install -r requirements-dev.txt)
+docker compose up -d db minio         # layanan untuk tes integrasi (tes di-skip bila tidak terjangkau)
+cd worker && pip install -r requirements-dev.txt && pytest -q   # tes worker (env sama dengan backend)
+cd backend && DATABASE_URL=postgresql://jalurkita:jalurkita@localhost:5432/jalurkita S3_ENDPOINT=localhost:9000 pytest -q  # tes backend (pip install -r requirements-dev.txt)
+DATABASE_URL=... python scripts/import_osm.py --kota bandung --tempat "Kota Bandung, Jawa Barat, Indonesia"  # impor ruas
 cd backend && uvicorn app.main:app --reload   # API lokal (butuh Redis)
 cd ml && python scripts/train.py --epochs 100 # latih model
 ```

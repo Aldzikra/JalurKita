@@ -9,7 +9,7 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | Fase | Waktu | Status | Gerbang keluar |
 | --- | --- | --- | --- |
 | 1. Data dan model | Des 2026 – Jan 2027 | 🟨 | YOLO mAP50 ≥ 0,6 pada data lokal |
-| 2. Service inti | Feb – Mar 2027 | ⬜ | MVP jalan penuh: foto → skor → peta |
+| 2. Service inti | Feb – Mar 2027 | 🟨 | MVP jalan penuh: foto → skor → peta |
 | 3. Hackathon + pilot | Apr – Mei 2027 | ⬜ | Data pilot 1 kota + testimoni relawan |
 | 4. GEMASTIK 2027 | Jun – Jul 2027 | ⬜ | Proposal terkirim, demo stabil |
 
@@ -23,17 +23,17 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | R1.3 | Kumpulkan 3.000 foto trotoar (2 kota) | ⬜ | Tugas tim |
 | R1.4 | Anotasi 4 kelas MVP | ⬜ | Roboflow / CVAT |
 | R1.5 | Latih YOLO baseline + ekspor ONNX | ⬜ | `ml/scripts/train.py` |
-| R1.6 | Pipeline CV nyata (T03–T06) | ⬜ | Lihat `docs/agents/tasks.md` |
+| R1.6 | Pipeline CV nyata (T03–T06) | ✅ | 2026-11-27: kode + tes siap; butuh model `wajah`/`plat`/`segformer` dan `detector` dari R1.5 |
 
 ## Fase 2: Service inti
 
 | ID | Pekerjaan | Status | Catatan |
 | --- | --- | --- | --- |
-| R2.1 | Backend ↔ PostGIS + MinIO (T01–T02) | 🟨 | T01 ✅ 2026-11-27; T02 (MinIO) belum |
-| R2.2 | Map-matching + impor OSM (T07, T09) | ⬜ | |
-| R2.3 | Simpan temuan + hitung skor (T08) | ⬜ | |
-| R2.4 | Endpoint baca (T10) | ⬜ | |
-| R2.5 | Dashboard peta MVP (T11) | ⬜ | |
+| R2.1 | Backend ↔ PostGIS + MinIO (T01–T02) | ✅ | 2026-11-27 |
+| R2.2 | Map-matching + impor OSM (T07, T09) | ✅ | 2026-11-27 |
+| R2.3 | Simpan temuan + hitung skor (T08) | ✅ | 2026-11-27; `guiding_block` sementara tidak masuk skor |
+| R2.4 | Endpoint baca (T10) | ✅ | 2026-11-27; + `GET /v1/segments?bbox=` GeoJSON |
+| R2.5 | Dashboard peta MVP (T11) | ✅ | 2026-11-27 |
 
 ## Fase 3: Hackathon + pilot
 
@@ -61,3 +61,4 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | 2026-11-27 | Roadmap dibuat; R1.1 dan R1.2 selesai |
 | 2026-11-27 | T01 selesai: `POST /v1/reports` menyimpan `reports` + `images` ke PostGIS, tes integrasi lolos; R2.1 🟨 |
 | 2026-11-27 | Prototipe UI interaktif dan logo JalurKita ditambahkan |
+| 2026-11-27 | T02–T11 selesai: foto ke MinIO privat, anonimisasi fail-safe (YuNet + plat), YOLO/SegFormer ONNX, kalibrasi skala, map-matching 15 m, findings + skor, impor OSM, endpoint baca, peta MapLibre. Alur foto → skor → peta jalan end-to-end tanpa model terlatih. Fase 2 🟨: gerbang keluar menunggu detector R1.5 |
