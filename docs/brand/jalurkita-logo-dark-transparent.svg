@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" role="img" aria-label="JalurKita">
+  <g>
+    <rect width="64" height="64" rx="16" fill="#F4C430"/>
+    <path d="M14 54 L27 12" fill="none" stroke="#2F2F2F" stroke-width="5" stroke-linecap="round"/>
+    <path d="M50 54 L37 12" fill="none" stroke="#2F2F2F" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="32" cy="20" r="2.6" fill="#2F2F2F"/>
+    <circle cx="32" cy="31" r="3.2" fill="#2F2F2F"/>
+    <circle cx="32" cy="44" r="3.8" fill="#2F2F2F"/>
+    <text x="80" y="44" font-family="'Space Grotesk', 'Inter', Arial, sans-serif" font-size="36" font-weight="700" fill="#FFFFFF">Jalur<tspan fill="#F4C430">Kita</tspan></text>
+  </g>
+</svg>
