@@ -12,7 +12,7 @@ Target: hackathon dan GEMASTIK 2027 (Kota Cerdas). Prioritas sekarang = **MVP en
 
 | Path | Isi | Status |
 | --- | --- | --- |
-| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score` | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
+| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score`, `GET /v1/reports`, `GET /v1/reports/{id}/foto`, `GET /v1/stats` | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
 | `worker/tasks.py` | Celery task `proses_laporan`: unduh → anonimisasi → simpan `anon/` → hapus mentah → map-matching → findings → skor | Selesai (T02, T07, T08) |
 | `worker/pipeline/cv.py` | Anonimisasi, segmentasi, deteksi, skala, lebar bebas (ONNX dari `MODEL_DIR`) | Kode selesai (T03–T06); tanpa model: blur penuh, segmentasi placeholder, deteksi kosong |
 | `worker/pipeline/scoring.py` | Rumus skor + bobot per profil | Selesai, ada tes |
@@ -20,7 +20,9 @@ Target: hackathon dan GEMASTIK 2027 (Kota Cerdas). Prioritas sekarang = **MVP en
 | `ml/` | Dataset YOLO, skrip latih → `ml/models/detector.onnx` | Belum ada data |
 | `frontend/prototype/` | Prototipe UI interaktif (HTML), acuan visual dan alur pengguna | Selesai |
 | `frontend/` | Dashboard Next.js; `/peta` = MapLibre + API (T11), halaman lain data demo | Berjalan |
-| `scripts/import_osm.py` | Impor ruas pejalan kaki OSM → `segments` (T09) | Selesai |
+| `scripts/import_osm.py` | Impor ruas pejalan kaki OSM (+ nama jalan) → `segments` (T09) | Selesai |
+| `scripts/dataset_mapillary.py` | Unduh foto Mapillary (CC BY-SA) satu area → `ml/data/raw/` untuk anotasi | Selesai; butuh `MAPILLARY_TOKEN` |
+| `db/migrations/` | Migrasi bernomor, idempoten; `make migrate` (otomatis di `make infra`) | 001: `segments.nama`, `reports.segment_id` |
 | `mobile/` | Aplikasi Flutter | Belum dibuat; ikuti `frontend/prototype/` |
 | `ROADMAP.md` | Fase, status, log perubahan | Diperbarui tiap tugas selesai |
 | `docs/` | Riset, perancangan, panduan agent | Referensi |
