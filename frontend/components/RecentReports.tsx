@@ -4,13 +4,9 @@ import Link from "next/link";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { Reveal } from "@/components/Motion";
 import { Avatar } from "@/components/Reporter";
+import { StatusChip } from "@/components/Status";
 import { KELAS_LABEL, fotoUrl, namaRuas, useApi, waktuRelatif, type Laporan } from "@/lib/api";
 
-const STATUS = {
-  queued: { label: "Dalam antrean", cls: "status-wait" },
-  processing: { label: "Dianalisis AI", cls: "status-run" },
-  done: { label: "Selesai", cls: "status-done" },
-} as const;
 
 export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: string; judul?: string }) {
   const { data, error, loading } = useApi<Laporan[]>(
@@ -46,7 +42,6 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
       {!!data?.length && (
         <div className="recent-grid carousel" aria-live="polite">
           {data.map((r, i) => {
-            const st = STATUS[r.status];
             return (
               <Reveal as="article" key={r.id} className="recent-card lift" delay={i * 70}>
                 <Link href={`/laporan/${r.id}`} className="card-link" aria-label={`Detail laporan ${namaRuas(r)}`}>
@@ -60,7 +55,7 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
                       Memburamkan wajah &amp; plat…
                     </div>
                   )}
-                  <span className={`status-pill ${st.cls}`}>{st.label}</span>
+                  <StatusChip status={r.status} />
                   {r.atribusi && <span className="photo-credit">{r.atribusi}</span>}
                 </div>
                 <div className="recent-body">

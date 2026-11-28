@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Inter, Space_Grotesk } from "next/font/google";
 import "./globals.css";
+import "./md3.css";
 import { SessionProvider } from "@/components/Session";
 import { Header } from "@/components/Header";
 

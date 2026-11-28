@@ -1,5 +1,6 @@
 import io
 import os
+import time
 import uuid
 from functools import cache
 from typing import Literal
@@ -7,7 +8,11 @@ from typing import Literal
 import psycopg
 from celery import Celery
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from PIL import Image, ImageOps, UnidentifiedImageError
+from psycopg import sql
+from minio.error import S3Error
 from minio import Minio
 from psycopg.rows import dict_row
 
@@ -18,7 +23,14 @@ DATABASE_URL = os.getenv(
 MAX_BYTES = 10 * 1024 * 1024
 # sama dengan worker/tasks.py KONDISI_PELAPOR
 KONDISI_PELAPOR = {"motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block",
-                   "curb_ramp"}
+                   "curb_ramp", "curb_tinggi", "curb_ramp_tidak_ada", "trotoar_terputus", "penghalang_permanen"}
+# Duplikat: laporan lain dalam radius & selang waktu ini dianggap kejadian yang sama
+DUPLIKAT_RADIUS_M = 15
+DUPLIKAT_MENIT = 30
+PESAN_DUPLIKAT = (
+    "Laporan serupa telah dikirim sebelumnya. Terima kasih, laporan Anda akan digunakan "
+    "untuk memperkuat validasi laporan yang sudah ada."
+)
 celery = Celery(
     broker=os.getenv("REDIS_URL", "redis://redis:6379/0"),
     backend=os.getenv("REDIS_URL", "redis://redis:6379/0"),
@@ -76,6 +88,18 @@ def buat_laporan(
     with psycopg.connect(DATABASE_URL) as conn:
         if user_id and not conn.execute("SELECT 1 FROM users WHERE id = %s", (user_id,)).fetchone():
             raise HTTPException(422, "Pengguna tidak ditemukan")
+        if lama := laporan_serupa(conn, lon, lat):
+            # duplikat: foto tidak disimpan sama sekali, cukup dicatat sebagai konfirmasi warga
+            # laporan ulang milik sendiri tidak menambah validasi; dari warga lain dicatat sekali per orang
+            conn.execute(
+                "INSERT INTO konfirmasi_laporan (report_id, user_id) SELECT %(r)s, %(u)s "
+                "WHERE %(u)s::uuid IS NULL OR %(u)s::uuid IS DISTINCT FROM "
+                "(SELECT user_id FROM reports WHERE id = %(r)s) ON CONFLICT DO NOTHING",
+                {"r": lama, "u": user_id},
+            )
+            return JSONResponse(
+                status_code=409, content={"detail": PESAN_DUPLIKAT, "duplikat": True, "report_id": str(lama)}
+            )
         conn.execute(
             "INSERT INTO reports (id, sumber, user_id, road_name, geom) "
             "VALUES (%s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
@@ -97,6 +121,19 @@ def buat_laporan(
         s3().remove_object(S3_BUCKET, key)
         raise HTTPException(503, "Antrean analisis sedang tidak tersedia, coba lagi sebentar lagi") from None
     return {"report_id": report_id, "job_id": job.id}
+
+
+def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float) -> uuid.UUID | None:
+    """Laporan yang belum gagal dalam radius & selang waktu duplikat, terbaru dulu."""
+    # ponytail: hanya lokasi + waktu; tambah perceptual hash foto bila banyak laporan sah berdekatan
+    row = conn.execute(
+        "SELECT id FROM reports WHERE status <> 'failed' "
+        "AND created_at > now() - make_interval(mins => %(m)s) "
+        "AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, %(r)s) "
+        "ORDER BY created_at DESC LIMIT 1",
+        {"m": DUPLIKAT_MENIT, "lon": lon, "lat": lat, "r": DUPLIKAT_RADIUS_M},
+    ).fetchone()
+    return row[0] if row else None
 
 
 @app.get("/v1/jobs/{job_id}")
@@ -223,11 +260,13 @@ ZONA = "Asia/Jakarta"
 LAPORAN_SQL = (
     "SELECT r.id, r.sumber, r.status, r.created_at, ST_X(r.geom) AS lon, ST_Y(r.geom) AS lat, "
     "r.segment_id, COALESCE(r.road_name, s.nama) AS nama, s.kota, r.accessibility_score, "
-    "r.ai_summary, r.skor_profil, i.blurred AS ada_foto, i.atribusi, "
+    "r.ai_summary, r.skor_profil, r.penilaian, r.alasan, r.lebar_bebas_m, r.lebar_estimasi, "
+    "i.blurred AS ada_foto, i.atribusi, "
+    "(SELECT count(*) FROM konfirmasi_laporan k WHERE k.report_id = r.id) AS konfirmasi, "
     "COALESCE((SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.image_id = i.id), '{}') AS kelas, "
     "CASE WHEN u.show_name THEN u.id END AS reporter_id, "
     "CASE WHEN u.show_name THEN u.full_name END AS reporter_name, "
-    "CASE WHEN u.show_name THEN u.avatar_url END AS reporter_avatar, "
+    "CASE WHEN u.show_name AND u.show_avatar THEN u.avatar_url END AS reporter_avatar, "
     "u.badge AS reporter_badge, u.total_points AS reporter_points "
     "FROM reports r JOIN images i ON i.report_id = r.id "
     "LEFT JOIN segments s ON s.id = r.segment_id "
@@ -258,7 +297,7 @@ def detail_laporan(report_id: uuid.UUID, viewer: uuid.UUID | None = None):
         if not lap:
             raise HTTPException(404, "Laporan tidak ditemukan")
         lap["temuan"] = conn.execute(
-            "SELECT f.kelas, f.keparahan, f.confidence, f.terverifikasi FROM findings f "
+            "SELECT f.kelas, f.keparahan, f.confidence, f.terverifikasi, f.sumber, f.bbox FROM findings f "
             "JOIN images i ON i.id = f.image_id WHERE i.report_id = %s ORDER BY f.confidence DESC",
             (report_id,),
         ).fetchall()
@@ -341,14 +380,16 @@ def statistik(profil: Profil = "kursi_roda"):
             "SELECT count(*) AS total, "
             "count(*) FILTER (WHERE (created_at AT TIME ZONE %(z)s)::date = (now() AT TIME ZONE %(z)s)::date) "
             "AS hari_ini, count(*) FILTER (WHERE status = 'done') AS selesai, "
+            "count(*) FILTER (WHERE status = 'verifikasi') AS verifikasi, "
             "count(*) FILTER (WHERE status = 'failed') AS gagal FROM reports",
             {"z": ZONA},
         ).fetchone()
         skor = conn.execute(
             "SELECT count(*) AS ruas_diaudit, round(avg(skor)::numeric, 1)::float AS rata_skor, "
-            "count(*) FILTER (WHERE kategori = 'hijau') AS hijau, "
-            "count(*) FILTER (WHERE kategori = 'kuning') AS kuning, "
-            "count(*) FILTER (WHERE kategori = 'merah') AS merah "
+            "count(*) FILTER (WHERE kategori = 'aman') AS aman, "
+            "count(*) FILTER (WHERE kategori = 'perhatian') AS perhatian, "
+            "count(*) FILTER (WHERE kategori = 'sulit') AS sulit, "
+            "count(*) FILTER (WHERE kategori = 'tidak_layak') AS tidak_layak "
             "FROM segment_scores WHERE profil = %s",
             (profil,),
         ).fetchone()
@@ -394,15 +435,21 @@ def statistik(profil: Profil = "kursi_roda"):
 
 
 PENGGUNA_SQL = (
-    "SELECT id, full_name, avatar_url, total_reports, total_points, badge, show_name, created_at, "
+    "SELECT id, full_name, username, bio, avatar_url, total_reports, total_points, badge, show_name, "
+    "show_avatar, notif_status, notif_mingguan, created_at, "
     "rank() OVER (ORDER BY total_points DESC, total_reports DESC) AS peringkat "
     "FROM users WHERE role IN ('warga', 'relawan') "
 )
+PRIVAT = ("notif_status", "notif_mingguan")
 
 
 def _publik(u: dict) -> dict:
+    """Versi yang boleh dilihat orang lain: hormati pilihan anonim, tanpa preferensi notifikasi."""
+    u = {k: v for k, v in u.items() if k not in PRIVAT}
     if not u["show_name"]:
-        u = {**u, "full_name": None, "avatar_url": None}
+        u.update(full_name=None, username=None, bio=None, avatar_url=None)
+    elif not u["show_avatar"]:
+        u["avatar_url"] = None
     return u
 
 
@@ -426,25 +473,102 @@ def cari_pengguna(email: str):
 
 @app.get("/v1/users/{user_id}")
 def profil_pengguna(user_id: uuid.UUID):
+    """Profil lengkap + statistik untuk halaman profil (pemiliknya sendiri, sampai ada JWT di T12)."""
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         u = conn.execute("SELECT * FROM (" + PENGGUNA_SQL + ") p WHERE id = %s", (user_id,)).fetchone()
         if not u:
             raise HTTPException(404, "Pengguna tidak ditemukan")
-        u["ruas_dilaporkan"] = conn.execute(
-            "SELECT count(DISTINCT segment_id) FROM reports WHERE user_id = %s", (user_id,)
-        ).fetchone()["count"]
+        u.update(conn.execute(
+            "SELECT count(DISTINCT segment_id) AS ruas_dilaporkan, "
+            "count(*) FILTER (WHERE created_at >= date_trunc('month', now() AT TIME ZONE %(z)s) "
+            "                 AT TIME ZONE %(z)s) AS laporan_bulan_ini, "
+            "count(*) FILTER (WHERE status = 'verifikasi') AS menunggu_verifikasi "
+            "FROM reports WHERE user_id = %(u)s AND status <> 'failed'",
+            {"u": user_id, "z": ZONA},
+        ).fetchone())
+        # akurasi = temuan laporannya yang dibenarkan relawan / semua yang sudah ditinjau
+        benar, ditinjau = conn.execute(
+            "SELECT count(*) FILTER (WHERE v.keputusan = 'benar') AS benar, count(*) AS ditinjau "
+            "FROM verifications v "
+            "JOIN findings f ON f.id = v.finding_id JOIN images i ON i.id = f.image_id "
+            "JOIN reports r ON r.id = i.report_id WHERE r.user_id = %s",
+            (user_id,),
+        ).fetchone().values()
+        u["akurasi"] = round(100 * benar / ditinjau) if ditinjau else None
+        u["temuan_ditinjau"] = ditinjau
     return u
 
 
+USERNAME = r"^[a-z0-9._]{3,20}$"
+
+
 class UbahPengguna(BaseModel):
-    show_name: bool
+    full_name: str | None = Field(None, min_length=2, max_length=80)
+    username: str | None = Field(None, pattern=USERNAME)
+    bio: str | None = Field(None, max_length=160)
+    show_name: bool | None = None
+    show_avatar: bool | None = None
+    notif_status: bool | None = None
+    notif_mingguan: bool | None = None
 
 
+# ponytail: tanpa auth (T12) siapa pun yang tahu id bisa mengubah profil; batasi ke pemilik token
 @app.patch("/v1/users/{user_id}")
 def ubah_pengguna(user_id: uuid.UUID, body: UbahPengguna):
+    ubah = body.model_dump(exclude_unset=True)
+    if "bio" in ubah:
+        ubah["bio"] = (ubah["bio"] or "").strip() or None
+    if not ubah:
+        raise HTTPException(422, "Tidak ada yang diubah")
+    kolom = sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in ubah)
+    try:
+        with psycopg.connect(DATABASE_URL) as conn:
+            if not conn.execute(
+                sql.SQL("UPDATE users SET {} WHERE id = %(id)s RETURNING id").format(kolom), {**ubah, "id": user_id}
+            ).fetchone():
+                raise HTTPException(404, "Pengguna tidak ditemukan")
+    except psycopg.errors.UniqueViolation:
+        raise HTTPException(409, "Username sudah dipakai") from None
+    return {"id": user_id, **ubah}
+
+
+MAX_AVATAR = 3 * 1024 * 1024
+
+
+@app.post("/v1/users/{user_id}/avatar")
+def unggah_avatar(user_id: uuid.UUID, foto: UploadFile = File(...)):
+    """Foto profil: divalidasi & di-encode ulang (EXIF/GPS terbuang), dipotong persegi 256 px."""
+    data = foto.file.read(MAX_AVATAR + 1)
+    if len(data) > MAX_AVATAR:
+        raise HTTPException(413, "Maksimal 3 MB")
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        raise HTTPException(415, "Foto harus JPEG atau PNG") from None
+    img = ImageOps.fit(img, (256, 256))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    key = f"avatar/{user_id}.jpg"
     with psycopg.connect(DATABASE_URL) as conn:
-        if not conn.execute(
-            "UPDATE users SET show_name = %s WHERE id = %s RETURNING id", (body.show_name, user_id)
-        ).fetchone():
+        url = f"/api/v1/users/{user_id}/avatar?v={int(time.time())}"  # ?v memecah cache browser
+        if not conn.execute("UPDATE users SET avatar_url = %s WHERE id = %s RETURNING id", (url, user_id)).fetchone():
             raise HTTPException(404, "Pengguna tidak ditemukan")
-    return {"id": user_id, "show_name": body.show_name}
+        s3().put_object(S3_BUCKET, key, io.BytesIO(buf.getvalue()), buf.tell(), content_type="image/jpeg")
+    return {"avatar_url": url}
+
+
+@app.get("/v1/users/{user_id}/avatar")
+def avatar_pengguna(user_id: uuid.UUID):
+    with psycopg.connect(DATABASE_URL) as conn:
+        boleh = conn.execute("SELECT show_avatar FROM users WHERE id = %s", (user_id,)).fetchone()
+    if not boleh or not boleh[0]:
+        raise HTTPException(404, "Foto profil tidak tersedia")
+    try:
+        resp = s3().get_object(S3_BUCKET, f"avatar/{user_id}.jpg")
+    except S3Error:
+        raise HTTPException(404, "Foto profil tidak tersedia") from None
+    try:
+        return Response(resp.read(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    finally:
+        resp.close()
+        resp.release_conn()

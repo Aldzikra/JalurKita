@@ -95,7 +95,7 @@ def ruas_bertemuan():
         )
         conn.execute(
             "INSERT INTO segment_scores (segment_id, profil, skor, kategori) VALUES "
-            "(%s, 'kursi_roda', 62.5, 'kuning'), (%s, 'lansia', 80, 'hijau')",
+            "(%s, 'kursi_roda', 62.5, 'perhatian'), (%s, 'lansia', 80, 'aman')",
             (seg, seg),
         )
     yield seg
@@ -130,7 +130,7 @@ def test_segments_geojson_dengan_skor(client, ruas_bertemuan):
     ).json()
     f = next(f for f in fc["features"] if f["id"] == ruas_bertemuan)
     assert f["geometry"]["coordinates"][0] == [106.8, -6.2]
-    assert f["properties"]["skor"] == 80 and f["properties"]["kategori"] == "hijau"
+    assert f["properties"]["skor"] == 80 and f["properties"]["kategori"] == "aman"
     # default hanya ruas yang sudah diaudit untuk profil itu; semua=true ikut ruas tanpa skor
     bbox = "106.79,-6.21,106.81,-6.19"
     fc = client.get("/v1/segments", params={"bbox": bbox, "profil": "tunanetra"}).json()
@@ -185,7 +185,7 @@ def test_statistik(client, ruas_bertemuan):
     st = client.get("/v1/stats").json()
     assert st["total"] >= 1 and st["hari_ini"] >= 1 and st["selesai"] >= 1
     assert len(st["harian"]) == 7 and st["harian"][-1]["jumlah"] >= 1
-    assert st["ruas_diaudit"] >= 1 and st["kuning"] >= 1
+    assert st["ruas_diaudit"] >= 1 and st["perhatian"] >= 1
     assert any(
         t["segment_id"] == ruas_bertemuan and t["laporan"] == 1 for t in st["terburuk"]
     )
@@ -283,3 +283,81 @@ def test_laporan_dalam_bbox(client, ruas_bertemuan):
     dalam = client.get("/v1/reports", params={"bbox": "106.79,-6.21,106.81,-6.19", "limit": 500}).json()
     assert any(r["nama"] == "Jl. Uji" for r in dalam)
     assert all(r["nama"] != "Jl. Uji" for r in client.get("/v1/reports", params={"bbox": "0,0,1,1"}).json())
+
+
+def test_laporan_duplikat_jadi_konfirmasi(client, ruas_bertemuan):
+    """Laporan kedua ≤ 15 m & < 30 menit tidak membuat laporan baru, foto tidak disimpan."""
+    uid = id_pelapor_uji(ruas_bertemuan)
+    lama = client.get("/v1/reports", params={"user_id": uid}).json()[0]["id"]
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        sebelum = conn.execute("SELECT count(*) FROM reports").fetchone()[0]
+    # titik laporan fixture (106.8005, -6.2), digeser ~5 m
+    r = client.post("/v1/reports", files={"foto": ("a.jpg", b"\xff\xd8x", "image/jpeg")},
+                    data={"lat": -6.20004, "lon": 106.8005, "user_id": uid})
+    assert r.status_code == 409
+    assert r.json()["report_id"] == lama and "Laporan serupa" in r.json()["detail"]
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        assert conn.execute("SELECT count(*) FROM reports").fetchone()[0] == sebelum
+    # pemilik laporan mengirim ulang: tidak dihitung sebagai konfirmasi
+    assert client.get(f"/v1/reports/{lama}").json()["konfirmasi"] == 0
+    # warga lain (anonim) mengonfirmasi
+    client.post("/v1/reports", files={"foto": ("a.jpg", b"\xff\xd8x", "image/jpeg")},
+                data={"lat": -6.20004, "lon": 106.8005})
+    assert client.get(f"/v1/reports/{lama}").json()["konfirmasi"] == 1
+
+
+def test_bukan_duplikat_bila_jauh_atau_lama(client, ruas_bertemuan):
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        conn.execute("UPDATE reports SET created_at = now() - interval '31 minutes' WHERE segment_id = %s",
+                     (ruas_bertemuan,))
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        assert main.laporan_serupa(conn, 106.8005, -6.2) is None  # sudah lewat 30 menit
+        conn.execute("UPDATE reports SET created_at = now() WHERE segment_id = %s", (ruas_bertemuan,))
+        assert main.laporan_serupa(conn, 106.8005, -6.2) is not None
+        assert main.laporan_serupa(conn, 106.8008, -6.2) is None  # ~33 m
+
+
+def test_ubah_profil_dan_privasi(client, ruas_bertemuan):
+    uid = id_pelapor_uji(ruas_bertemuan)
+    r = client.patch(f"/v1/users/{uid}", json={"username": "uji.pelapor", "bio": "  Suka jalan kaki  ",
+                                                "show_avatar": False, "notif_mingguan": True})
+    assert r.status_code == 200, r.text
+    p = client.get(f"/v1/users/{uid}").json()
+    assert p["username"] == "uji.pelapor" and p["bio"] == "Suka jalan kaki" and p["notif_mingguan"] is True
+    assert p["laporan_bulan_ini"] == 1 and p["akurasi"] is None
+    # avatar disembunyikan di laporan publik, notifikasi tidak bocor di papan peringkat
+    lap = client.get("/v1/reports", params={"user_id": uid}).json()[0]
+    assert lap["reporter_name"] == "Uji Pelapor" and lap["reporter_avatar"] is None
+    papan = next(u for u in client.get("/v1/users/leaderboard", params={"limit": 100}).json() if u["id"] == uid)
+    assert papan["avatar_url"] is None and "notif_status" not in papan
+    assert client.patch(f"/v1/users/{uid}", json={"username": "X!"}).status_code == 422
+    assert client.patch(f"/v1/users/{uid}", json={}).status_code == 422
+
+
+def test_username_unik(client, ruas_bertemuan):
+    uid = id_pelapor_uji(ruas_bertemuan)
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        lain = conn.execute("INSERT INTO users (role, email, username) VALUES ('warga', %s, 'sudah.ada') "
+                            "RETURNING id", (f"lain-{ruas_bertemuan}@jalurkita.test",)).fetchone()[0]
+    try:
+        assert client.patch(f"/v1/users/{uid}", json={"username": "Sudah.Ada"}).status_code == 422  # pola huruf kecil
+        assert client.patch(f"/v1/users/{uid}", json={"username": "sudah.ada"}).status_code == 409
+    finally:
+        with psycopg.connect(main.DATABASE_URL) as conn:
+            conn.execute("DELETE FROM users WHERE id = %s", (lain,))
+
+
+def test_avatar_dienkode_ulang_tanpa_exif(client, ruas_bertemuan):
+    from PIL import Image
+
+    uid = id_pelapor_uji(ruas_bertemuan)
+    buf = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x8825] = {2: (6, 12, 0)}  # GPSInfo palsu
+    Image.new("RGB", (600, 400), (200, 100, 50)).save(buf, "JPEG", exif=exif)
+    r = client.post(f"/v1/users/{uid}/avatar", files={"foto": ("a.jpg", buf.getvalue(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    img = Image.open(io.BytesIO(client.get(f"/v1/users/{uid}/avatar").content))
+    assert img.size == (256, 256) and not img.getexif()
+    assert client.post(f"/v1/users/{uid}/avatar", files={"foto": ("a.txt", b"bukan", "text/plain")}).status_code == 415
+    main.s3().remove_object(main.S3_BUCKET, f"avatar/{uid}.jpg")

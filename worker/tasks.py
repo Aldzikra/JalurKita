@@ -8,7 +8,7 @@ import psycopg
 from celery import Celery
 from minio import Minio
 from pipeline.cv import proses_gambar
-from pipeline.scoring import TANPA_PENALTI, Temuan, skor_semua_profil
+from pipeline.scoring import NAMA_KELAS, TANPA_PENALTI, Temuan, penilaian, skor_semua_profil
 from psycopg.types.json import Jsonb
 
 DATABASE_URL = os.getenv(
@@ -81,18 +81,10 @@ def hitung_ulang_skor(conn: psycopg.Connection, segment_id: int) -> None:
 # Poin & lencana dihitung fungsi SQL hitung_poin_pengguna (migrasi 003): +10/laporan, +5/temuan.
 # Kondisi yang boleh ditandai pelapor (label manual, diverifikasi relawan nanti).
 KONDISI_PELAPOR = {"motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block",
-                   "curb_ramp"}
+                   "curb_ramp", "curb_tinggi", "curb_ramp_tidak_ada", "trotoar_terputus", "penghalang_permanen"}
+CONF_VERIFIKASI = 0.5  # deteksi AI di bawah ini masuk antrean verifikasi relawan (F-07)
 CONF_PELAPOR = 0.6  # label pelapor dibobot lebih rendah daripada temuan terverifikasi
-LABEL = {
-    "motor_parkir": "motor parkir",
-    "pkl": "lapak PKL",
-    "lubang_rusak": "lubang / paving rusak",
-    "lebar_sempit": "lebar bebas sempit",
-    "guiding_block": "guiding block",
-    "sampah": "tumpukan sampah",
-    "konstruksi": "penghalang konstruksi",
-    "curb_ramp": "ramp kursi roda",
-}
+LABEL = NAMA_KELAS  # nama tampilan kelas, satu sumber di pipeline/scoring.py
 
 
 def skor_laporan(temuan: list[dict]) -> dict[str, float]:
@@ -104,7 +96,7 @@ def temuan_pelapor(kondisi: list[str], ukuran_img: tuple[int, int], sudah: set[s
     """Kondisi yang ditandai pelapor → temuan berkeyakinan rendah (tidak menggandakan deteksi model)."""
     h, w = ukuran_img
     return [
-        {"kelas": k, "bbox": [0, 0, w, h], "confidence": CONF_PELAPOR, "keparahan": 2}
+        {"kelas": k, "bbox": [0, 0, w, h], "confidence": CONF_PELAPOR, "keparahan": 2, "sumber": "pelapor"}
         for k in dict.fromkeys(kondisi)
         if k in KONDISI_PELAPOR and k not in sudah
     ]
@@ -130,6 +122,15 @@ def ringkasan(temuan: list[dict], lebar_m: float, estimasi: bool) -> str:
     return teks
 
 
+def status_akhir(temuan: list[dict], bisa_dinilai: bool) -> str:
+    """'verifikasi' bila belum bisa dinilai, ada label pelapor, atau deteksi AI berkeyakinan rendah."""
+    perlu_tinjau = not bisa_dinilai or any(
+        t.get("sumber") == "pelapor" or (not t.get("terverifikasi") and t["confidence"] < CONF_VERIFIKASI)
+        for t in temuan
+    )
+    return "verifikasi" if perlu_tinjau else "done"
+
+
 def simpan_hasil(
     conn: psycopg.Connection,
     report_id: str,
@@ -142,30 +143,36 @@ def simpan_hasil(
     ringkasan_ai: str | None = None,
     bisa_dinilai: bool = True,
 ) -> int | None:
-    """Map-matching, simpan findings, skor laporan & ruas, tandai selesai, hitung ulang poin pelapor.
+    """Map-matching, simpan findings, skor & penilaian laporan, skor ruas, status, poin pelapor.
 
-    `bisa_dinilai=False` (detector belum ada dan pelapor tidak menandai kondisi): laporan tetap
-    selesai tetapi TANPA skor, supaya "tidak ada yang terdeteksi" tidak dibaca sebagai trotoar sempurna.
+    `bisa_dinilai=False` (detector belum ada dan pelapor tidak menandai kondisi): laporan masuk
+    antrean verifikasi TANPA skor, supaya "tidak ada yang terdeteksi" tidak dibaca sebagai trotoar sempurna.
     """
     segment_id = cocokkan_ruas(conn, lon, lat)
     for t in temuan:
         conn.execute(
             "INSERT INTO findings (image_id, segment_id, kelas, bbox, confidence, keparahan, lebar_bebas_m, "
-            "terverifikasi, geom) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+            "terverifikasi, sumber, geom) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
             (image_id, segment_id, t["kelas"], t["bbox"], t["confidence"], t["keparahan"], lebar_m,
-             t.get("terverifikasi", False), lon, lat),
+             t.get("terverifikasi", False), t.get("sumber", "relawan" if t.get("terverifikasi") else "ai"), lon, lat),
         )
     skor = skor_laporan(temuan) if bisa_dinilai else None
     if bisa_dinilai:
         teks = ringkasan_ai or ringkasan(temuan, lebar_m or 0, estimasi)
+        kat, alasan = penilaian([Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan], skor)
     else:
         teks = "Menunggu penilaian: model deteksi belum aktif dan pelapor tidak menandai kondisi trotoar."
+        kat, alasan = None, None
+    status = status_akhir(temuan, bisa_dinilai)
     (user_id,) = conn.execute(
-        "UPDATE reports r SET status = 'done', segment_id = %(seg)s, "
+        "UPDATE reports r SET status = %(st)s, segment_id = %(seg)s, "
         "road_name = COALESCE(r.road_name, (SELECT nama FROM segments WHERE id = %(seg)s)), "
-        "skor_profil = %(sp)s, accessibility_score = %(skor)s, ai_summary = %(sum)s "
+        "skor_profil = %(sp)s, accessibility_score = %(skor)s, ai_summary = %(sum)s, "
+        "penilaian = %(kat)s, alasan = %(alasan)s, lebar_bebas_m = %(lebar)s, lebar_estimasi = %(est)s "
         "WHERE id = %(id)s RETURNING user_id",
         {"seg": segment_id, "id": report_id, "sum": teks, "sp": Jsonb(skor) if skor else None,
+         "st": status, "kat": kat, "alasan": alasan, "lebar": lebar_m, "est": estimasi,
          # skor utama = profil yang paling dirugikan, agar trotoar sulit bagi disabilitas tidak tampil hijau
          "skor": min(skor.values()) if skor else None},
     ).fetchone()

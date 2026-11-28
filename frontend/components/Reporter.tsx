@@ -3,8 +3,16 @@ import { formatNumber } from "@/lib/format";
 /** Avatar + nama pelapor; `name` null = pelapor memilih anonim atau laporan tanpa akun. */
 export function Avatar({ src, name, size = 32 }: { src: string | null; name: string | null; size?: number }) {
   if (src && name) {
-    // eslint-disable-next-line @next/next/no-img-element -- SVG lokal kecil
+    // eslint-disable-next-line @next/next/no-img-element -- foto/SVG kecil
     return <img className="avatar" src={src} alt="" width={size} height={size} />;
+  }
+  if (name) {
+    const inisial = name.split(/\s+/).slice(0, 2).map((k) => k[0]).join("").toUpperCase();
+    return (
+      <span className="avatar avatar-yellow" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.38 }}>
+        {inisial}
+      </span>
+    );
   }
   return (
     <span className="avatar avatar-muted" aria-hidden="true" style={{ width: size, height: size }}>

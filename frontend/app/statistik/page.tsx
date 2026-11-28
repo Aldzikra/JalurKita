@@ -22,7 +22,7 @@ export default function StatisticsPage() {
           { label: "Total laporan", value: st?.total, cls: "" },
           { label: "Laporan hari ini", value: st?.hari_ini, cls: "" },
           { label: "Rata-rata aksesibilitas", value: st?.rata_skor ?? 0, cls: "metric-danger" },
-          { label: "Ruas berisiko tinggi", value: st?.merah, cls: "metric-alert" },
+          { label: "Ruas sulit / tidak layak", value: (st?.sulit ?? 0) + (st?.tidak_layak ?? 0), cls: "metric-alert" },
         ].map((m, i) => (
           <Reveal key={m.label} className="card lift" delay={i * 80}>
             <div className="metric-label">{m.label}</div>

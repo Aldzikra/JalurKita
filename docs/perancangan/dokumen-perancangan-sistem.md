@@ -100,6 +100,14 @@ Gateway tidak pernah menjalankan model; semua inferensi lewat antrean agar ungga
 | tiang_pohon | Tiang listrik, papan, pohon di jalur | GEMASTIK |
 | trotoar_terputus | Trotoar berakhir tanpa sambungan | GEMASTIK |
 
+Label pelapor/relawan (belum kelas detector, dipakai untuk skor dan penilaian): `konstruksi`, `sampah`, `curb_tinggi` (trotoar terlalu tinggi tanpa ramp), `curb_ramp_tidak_ada`, `trotoar_terputus` (termasuk guiding block berakhir tiba-tiba), `penghalang_permanen`.
+
+**Penilaian laporan (4 tingkat):** Aman ≥ 75, Perlu Perhatian 50–74, Sulit Diakses 25–49, Tidak Layak Digunakan < 25, berdasarkan skor profil yang paling dirugikan, disertai alasan singkat. Kondisi "sulit diakses" (tabel di atas) membatasi skor profil yang terdampak berat maksimal 49.
+
+**Status laporan:** Menunggu Analisis → Sedang Dianalisis AI → Menunggu Verifikasi (deteksi AI berkeyakinan < 0,5, ada label pelapor, atau belum bisa dinilai) → Selesai.
+
+**Duplikat:** laporan dalam radius 15 m dan < 30 menit dari laporan lain tidak dibuat ulang; fotonya tidak disimpan dan dicatat sebagai konfirmasi warga atas laporan yang sudah ada.
+
 **Dataset dan pelatihan:** bootstrap dari Project Sidewalk tags dan RDD2022, target awal 3.000 gambar lokal dari 2 kota (Roboflow / CVAT), active learning dari koreksi relawan, ekspor ke ONNX.
 
 ## Scoring aksesibilitas dan routing

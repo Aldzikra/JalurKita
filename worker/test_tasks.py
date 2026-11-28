@@ -116,7 +116,7 @@ def test_proses_laporan_end_to_end(monkeypatch, tmp_path):
             status, s, sp, utama = c.execute(
                 "SELECT status, segment_id, skor_profil, accessibility_score FROM reports WHERE id = %s", (rid,)
             ).fetchone()
-            assert (status, s) == ("done", seg)
+            assert (status, s) == ("verifikasi", seg)  # ada label pelapor → ditinjau relawan
             assert set(sp) == {"umum", "kursi_roda", "tunanetra", "lansia"} and utama == min(sp.values())
             assert c.execute(
                 "SELECT storage_path, blurred FROM images WHERE report_id = %s", (rid,)
@@ -142,7 +142,7 @@ def test_tanpa_model_dan_tanpa_label_tidak_dapat_skor_100(monkeypatch, tmp_path)
             status, sp, utama, teks = c.execute(
                 "SELECT status, skor_profil, accessibility_score, ai_summary FROM reports WHERE id = %s", (rid,)
             ).fetchone()
-            assert status == "done" and sp is None and utama is None and teks.startswith("Menunggu penilaian")
+            assert status == "verifikasi" and sp is None and utama is None and teks.startswith("Menunggu penilaian")
             assert c.execute("SELECT count(*) FROM segment_scores WHERE segment_id = %s", (seg,)).fetchone()[0] == 0
     finally:
         bersihkan(rid, seg)
@@ -179,7 +179,19 @@ def test_ringkasan():
 
 def test_label_pelapor_disaring_dan_tidak_ganda():
     t = tasks.temuan_pelapor(["pkl", "pkl", "bukan_kelas", "sampah"], (10, 20), {"sampah"})
-    assert t == [{"kelas": "pkl", "bbox": [0, 0, 20, 10], "confidence": 0.6, "keparahan": 2}]
+    assert t == [{"kelas": "pkl", "bbox": [0, 0, 20, 10], "confidence": 0.6, "keparahan": 2, "sumber": "pelapor"}]
+
+
+def test_status_akhir():
+    ai_yakin = {"kelas": "pkl", "confidence": 0.9}
+    ai_ragu = {"kelas": "pkl", "confidence": 0.3}
+    pelapor = {"kelas": "pkl", "confidence": 0.6, "sumber": "pelapor"}
+    relawan = {"kelas": "pkl", "confidence": 1.0, "terverifikasi": True}
+    assert tasks.status_akhir([ai_yakin], True) == "done"
+    assert tasks.status_akhir([relawan], True) == "done"
+    assert tasks.status_akhir([ai_yakin, ai_ragu], True) == "verifikasi"
+    assert tasks.status_akhir([pelapor], True) == "verifikasi"
+    assert tasks.status_akhir([], False) == "verifikasi"
 
 
 def test_skor_laporan_abaikan_guiding_block():

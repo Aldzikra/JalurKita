@@ -7,19 +7,22 @@ import { useEffect, useRef, useState } from "react";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { API, KELAS_LABEL, fotoUrl, getJson, namaRuas, waktuRelatif, type DetailRuas, type Laporan } from "@/lib/api";
 import { PROFIL_LABEL, type Profil } from "@/lib/data";
+import { TINGKAT, WARNA_BELUM_DINILAI, tingkat, type Tingkat } from "@/lib/format";
 
 const PUSAT: [number, number] = [107.6098, -6.9147]; // Bandung
 const ZOOM_MIN_DATA = 11;
+// warna dari satu sumber (lib/format TINGKAT) agar sama dengan badge skor di seluruh aplikasi
 const WARNA: maplibregl.ExpressionSpecification = [
   "match",
   ["get", "kategori"],
-  "hijau", "#2E7D32",
-  "kuning", "#FB8C00",
-  "merah", "#D32F2F",
-  "#9E9E9E",
+  "aman", TINGKAT.aman.warna,
+  "perhatian", TINGKAT.perhatian.warna,
+  "sulit", TINGKAT.sulit.warna,
+  "tidak_layak", TINGKAT.tidak_layak.warna,
+  WARNA_BELUM_DINILAI,
 ];
 
-const kategori = (s: number | null) => (s == null ? null : s >= 75 ? "hijau" : s >= 50 ? "kuning" : "merah");
+const kategori = (s: number | null) => (s == null ? null : tingkat(s));
 
 /** Laporan → GeoJSON titik, diwarnai skor profil yang dipilih (null = belum dinilai). */
 function titikLaporan(laporan: Laporan[], profil: Profil): GeoJSON.FeatureCollection {
@@ -188,20 +191,14 @@ export default function MapPage() {
             </div>
           )}
           <div className="legend">
+            {(Object.keys(TINGKAT) as Tingkat[]).map((t) => (
+              <span key={t}>
+                <i style={{ background: TINGKAT[t].warna }} />
+                {TINGKAT[t].label}
+              </span>
+            ))}
             <span>
-              <i style={{ background: "var(--safe)" }} />
-              Aman (≥ 75)
-            </span>
-            <span>
-              <i style={{ background: "var(--warn)" }} />
-              Sedang (50–74)
-            </span>
-            <span>
-              <i style={{ background: "var(--danger)" }} />
-              Berbahaya (&lt; 50)
-            </span>
-            <span>
-              <i style={{ background: "#9E9E9E" }} />
+              <i style={{ background: WARNA_BELUM_DINILAI }} />
               Belum dinilai
             </span>
           </div>

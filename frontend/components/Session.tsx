@@ -14,6 +14,9 @@ type SessionValue = {
   logout: () => void;
   refresh: () => Promise<void>;
   setShowName: (value: boolean) => Promise<void>;
+  /** Simpan sebagian profil; melempar Error berisi pesan backend (mis. username dipakai). */
+  simpan: (patch: Partial<Pengguna>) => Promise<void>;
+  unggahAvatar: (file: File) => Promise<void>;
 };
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -68,9 +71,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [user],
   );
 
+  const simpan = useCallback(
+    async (patch: Partial<Pengguna>) => {
+      if (!user) return;
+      await getJson(`/users/${user.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      await muat(user.id);
+    },
+    [user, muat],
+  );
+
+  const unggahAvatar = useCallback(
+    async (file: File) => {
+      if (!user) return;
+      const form = new FormData();
+      form.append("foto", file);
+      await getJson(`/users/${user.id}/avatar`, { method: "POST", body: form });
+      await muat(user.id);
+    },
+    [user, muat],
+  );
+
   const value = useMemo(
-    () => ({ user, hydrated, login, logout, refresh, setShowName }),
-    [user, hydrated, login, logout, refresh, setShowName],
+    () => ({ user, hydrated, login, logout, refresh, setShowName, simpan, unggahAvatar }),
+    [user, hydrated, login, logout, refresh, setShowName, simpan, unggahAvatar],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

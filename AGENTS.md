@@ -12,7 +12,7 @@ Target: hackathon dan GEMASTIK 2027 (Kota Cerdas). Prioritas sekarang = **MVP en
 
 | Path | Isi | Status |
 | --- | --- | --- |
-| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score`, `GET /v1/reports`, `GET /v1/reports/{id}/foto`, `GET /v1/stats` | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
+| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score`, `GET/DELETE /v1/reports/{id}`, `GET /v1/reports`, `GET /v1/reports/{id}/foto`, `GET /v1/stats`, `/v1/users/*` (profil, avatar, peringkat) | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
 | `worker/tasks.py` | Celery task `proses_laporan`: unduh → anonimisasi → simpan `anon/` → hapus mentah → map-matching → findings → skor | Selesai (T02, T07, T08) |
 | `worker/pipeline/cv.py` | Anonimisasi, segmentasi, deteksi, skala, lebar bebas (ONNX dari `MODEL_DIR`) | Kode selesai (T03–T06); tanpa model: blur penuh, segmentasi placeholder, deteksi kosong |
 | `worker/pipeline/scoring.py` | Rumus skor + bobot per profil | Selesai, ada tes |

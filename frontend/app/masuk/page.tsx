@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import { Avatar } from "@/components/Reporter";
+import { useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@/components/Session";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, login, logout, setShowName } = useSession();
+  const { user, login } = useSession();
+  useEffect(() => {
+    if (user) router.replace("/profil");
+  }, [user, router]);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [sibuk, setSibuk] = useState(false);
@@ -22,7 +24,7 @@ export default function LoginPage() {
     setSibuk(true);
     try {
       await login(email.trim());
-      router.push("/");
+      // efek di atas mengarahkan ke /profil setelah sesi terisi
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal masuk");
     } finally {
@@ -30,39 +32,7 @@ export default function LoginPage() {
     }
   };
 
-  if (user) {
-    return (
-      <section className="login-card">
-        <h1 className="login-title">Sudah masuk</h1>
-        <p className="login-lead login-user">
-          <Avatar src={user.avatar_url} name={user.full_name ?? "?"} size={40} />
-          <span>
-            <strong>{user.full_name}</strong> · {user.badge}
-          </span>
-        </p>
-
-        <button
-          type="button"
-          className={`toggle-show ${user.show_name ? "on" : "off"}`}
-          aria-pressed={user.show_name}
-          onClick={() => setShowName(!user.show_name)}
-        >
-          {user.show_name ? "Aktif" : "Nonaktif"}: tampilkan namaku di Sorotan, Laporan terbaru, dan papan peringkat
-        </button>
-        <div className="privacy-note">
-          Bila nonaktif, laporanmu tampil sebagai &quot;warga anonim&quot; dan namamu disamarkan di papan
-          peringkat. Lokasi persis semua laporanmu tidak pernah ditampilkan bersama namamu.
-        </div>
-
-        <Link className="btn btn-dark" href="/">
-          Kembali ke beranda
-        </Link>
-        <button type="button" className="link-button" onClick={logout}>
-          Keluar
-        </button>
-      </section>
-    );
-  }
+  if (user) return null; // sudah masuk: diarahkan ke profil (pengaturan privasi ada di sana)
 
   return (
     <form className="login-card" onSubmit={handleSubmit} noValidate>

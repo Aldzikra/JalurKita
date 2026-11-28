@@ -7,7 +7,7 @@ import { RecentReports } from "@/components/RecentReports";
 import { Avatar } from "@/components/Reporter";
 import { useSession } from "@/components/Session";
 import { useApi, type Pengguna, type Statistik } from "@/lib/api";
-import { formatNumber, levelProgress, nextLevelFor } from "@/lib/format";
+import { TINGKAT, formatNumber, levelProgress, nextLevelFor, type Tingkat } from "@/lib/format";
 
 export default function HomePage() {
   const { user } = useSession();
@@ -54,14 +54,14 @@ function GuestHome() {
           </div>
           <div>
             <div className="stat-value danger">
-              <CountUp value={st?.merah ?? 0} />
+              <CountUp value={(st?.sulit ?? 0) + (st?.tidak_layak ?? 0)} />
             </div>
             <div className="stat-label">Ruas tidak aman</div>
           </div>
           <div className="stat-bar" aria-hidden="true">
-            <span style={{ flex: st?.hijau ?? 0, background: "#4CAF50" }} />
-            <span style={{ flex: st?.kuning ?? 0, background: "#FB8C00" }} />
-            <span style={{ flex: st?.merah ?? 0, background: "#E53935" }} />
+            {(Object.keys(TINGKAT) as Tingkat[]).map((t) => (
+              <span key={t} style={{ flex: st?.[t] ?? 0, background: TINGKAT[t].warna }} />
+            ))}
           </div>
           <div className="stat-note">
             {error

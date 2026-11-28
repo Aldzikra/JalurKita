@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import type { Profil } from "@/lib/data";
+import type { Tingkat } from "@/lib/format";
 
 // /api/* di-rewrite ke backend FastAPI (next.config.ts)
 export const API = "/api/v1";
 
-export type Kategori = "hijau" | "kuning" | "merah";
+export type Kategori = Tingkat;
+export type StatusLaporan = "queued" | "processing" | "verifikasi" | "done";
 
 export type Statistik = {
   total: number;
@@ -15,9 +17,11 @@ export type Statistik = {
   gagal: number;
   ruas_diaudit: number;
   rata_skor: number | null;
-  hijau: number;
-  kuning: number;
-  merah: number;
+  verifikasi: number;
+  aman: number;
+  perhatian: number;
+  sulit: number;
+  tidak_layak: number;
   harian: { tanggal: string; jumlah: number }[];
   terburuk: { segment_id: number; nama: string | null; kota: string; skor: number; laporan: number }[];
   sorotan: { hari_ini: boolean; terbaik: Laporan | null; terburuk: Laporan | null };
@@ -26,7 +30,7 @@ export type Statistik = {
 export type Laporan = {
   id: string;
   sumber: string;
-  status: "queued" | "processing" | "done";
+  status: StatusLaporan;
   created_at: string;
   lon: number;
   lat: number;
@@ -35,6 +39,11 @@ export type Laporan = {
   kota: string | null;
   accessibility_score: number | null;
   skor_profil: Record<Profil, number> | null;
+  penilaian: Tingkat | null;
+  alasan: string | null;
+  lebar_bebas_m: number | null;
+  lebar_estimasi: boolean | null;
+  konfirmasi: number;
   ai_summary: string | null;
   ada_foto: boolean;
   atribusi: string | null;
@@ -47,7 +56,14 @@ export type Laporan = {
 };
 
 export type DetailLaporan = Laporan & {
-  temuan: { kelas: string; keparahan: number; confidence: number; terverifikasi: boolean }[];
+  temuan: {
+    kelas: string;
+    keparahan: number;
+    confidence: number;
+    terverifikasi: boolean;
+    sumber: "ai" | "pelapor" | "relawan";
+    bbox: [number, number, number, number];
+  }[];
   skor_ruas: { profil: Profil; skor: number; kategori: Kategori }[];
   bisa_hapus: boolean;
 };
@@ -60,9 +76,18 @@ export type Pengguna = {
   total_points: number;
   badge: string;
   show_name: boolean;
+  show_avatar: boolean;
+  username: string | null;
+  bio: string | null;
+  notif_status?: boolean;
+  notif_mingguan?: boolean;
   created_at: string;
   peringkat: number;
   ruas_dilaporkan?: number;
+  laporan_bulan_ini?: number;
+  menunggu_verifikasi?: number;
+  akurasi?: number | null;
+  temuan_ditinjau?: number;
 };
 
 export type Deteksi = { kelas: string; bbox: [number, number, number, number]; confidence: number };
@@ -93,6 +118,10 @@ export const KELAS_LABEL: Record<string, string> = {
   guiding_block: "Guiding block",
   lebar_sempit: "Lebar bebas sempit",
   curb_ramp: "Ramp kursi roda",
+  curb_tinggi: "Trotoar terlalu tinggi tanpa ramp",
+  curb_ramp_tidak_ada: "Tidak ada akses kursi roda",
+  trotoar_terputus: "Jalur / guiding block terputus",
+  penghalang_permanen: "Penghalang permanen",
   sampah: "Sampah",
   konstruksi: "Konstruksi",
 };
@@ -106,7 +135,9 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API}${path}`, init);
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.detail ?? `Permintaan gagal (${res.status})`);
+    const d = body?.detail;
+    // 422 FastAPI: detail berupa daftar galat validasi
+    throw new Error(Array.isArray(d) ? "Isian belum sesuai format" : (d ?? `Permintaan gagal (${res.status})`));
   }
   return res.json();
 }
