@@ -14,7 +14,9 @@
    ]
   ],
   "catatan": "Trotoar lebar dan rata di depan Gedung Pikiran Rakyat; ubin pemandu kuning utuh; bangku di tepi jalur.",
-  "cari_ruas": "Jalan Asia Afrika"
+  "lat": -6.9215,
+  "lon": 107.6098,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Institut Français Indonesia Bandung (Desember 2024) 01.jpg",
@@ -35,7 +37,9 @@
    ]
   ],
   "catatan": "Tidak ada jalur pejalan yang bisa dilalui: badan trotoar terisi tanaman dan pohon, kantong sampah hitam di sela tanaman, kerucut lalu lintas di tepi.",
-  "cari_ruas": "Jalan Purnawarman"
+  "lat": -6.9086,
+  "lon": 107.6105,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Braga Street, Bandung.jpg",
@@ -52,7 +56,9 @@
    ]
   ],
   "catatan": "Trotoar Braga lebar dengan ubin pemandu kuning menerus; bangku di sisi bangunan.",
-  "cari_ruas": "Jalan Braga"
+  "lat": -6.9175,
+  "lon": 107.6093,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Gedung DPRD Baru - panoramio.jpg",
@@ -121,7 +127,9 @@
    ]
   ],
   "catatan": "Permukaan trotoar retak-retak; motor parkir di atas trotoar; pembatas oranye dan pohon di tengah jalur; ubin pemandu ada.",
-  "cari_ruas": "Jalan Sultan Tirtayasa"
+  "lat": -6.9033,
+  "lon": 107.6208,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Jalan Terusan Buah Batu - Kota Bandung, JB (23 Februari 2024) 03.jpg",
@@ -138,7 +146,9 @@
    ]
   ],
   "catatan": "Trotoar kiri tidak berlapis/rusak: tanah dan puing di permukaan jalur.",
-  "cari_ruas": "Terusan Buah"
+  "lat": -6.96369,
+  "lon": 107.63835,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Gedung Harian Umum Pikiran Rakyat 14.jpg",
@@ -159,7 +169,9 @@
    ]
   ],
   "catatan": "Trotoar lebar berbangku; satu gerobak pedagang dan beberapa motor parkir di atas trotoar.",
-  "cari_ruas": "Jalan Asia Afrika"
+  "lat": -6.92152,
+  "lon": 107.60995,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Gedung GEBEO 2.jpg",
@@ -212,7 +224,9 @@
    ]
   ],
   "catatan": "Trotoar dengan ubin pemandu dan bolar di sisi kanan; jalan lengang.",
-  "cari_ruas": "Jalan Braga"
+  "lat": -6.9165,
+  "lon": 107.6092,
+  "lokasi_perkiraan": true
  },
  {
   "berkas": "File:Car Free Day di Dago - panoramio.jpg",
@@ -237,6 +251,8 @@
   "jam_lalu": 160,
   "temuan": [],
   "catatan": "Trotoar kiri teduh pepohonan; tidak ada halangan di jalur yang terlihat.",
-  "cari_ruas": "Terusan Buah"
+  "lat": -6.95796,
+  "lon": 107.6396,
+  "lokasi_perkiraan": true
  }
 ]
