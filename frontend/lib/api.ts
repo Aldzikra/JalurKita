@@ -34,6 +34,7 @@ export type Laporan = {
   nama: string | null;
   kota: string | null;
   accessibility_score: number | null;
+  skor_profil: Record<Profil, number> | null;
   ai_summary: string | null;
   ada_foto: boolean;
   atribusi: string | null;
@@ -43,6 +44,12 @@ export type Laporan = {
   reporter_avatar: string | null;
   reporter_badge: string | null;
   reporter_points: number | null;
+};
+
+export type DetailLaporan = Laporan & {
+  temuan: { kelas: string; keparahan: number; confidence: number; terverifikasi: boolean }[];
+  skor_ruas: { profil: Profil; skor: number; kategori: Kategori }[];
+  bisa_hapus: boolean;
 };
 
 export type Pengguna = {

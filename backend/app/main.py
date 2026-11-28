@@ -16,6 +16,9 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://jalurkita:jalurkita@db:5432/jalurkita"
 )
 MAX_BYTES = 10 * 1024 * 1024
+# sama dengan worker/tasks.py KONDISI_PELAPOR
+KONDISI_PELAPOR = {"motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block",
+                   "curb_ramp"}
 celery = Celery(
     broker=os.getenv("REDIS_URL", "redis://redis:6379/0"),
     backend=os.getenv("REDIS_URL", "redis://redis:6379/0"),
@@ -52,7 +55,13 @@ def buat_laporan(
     sumber: Literal["warga", "dashcam", "streetview"] = Form("warga"),
     # ponytail: user_id dipercaya dari klien sampai auth JWT (T12); ganti dengan id dari token
     user_id: uuid.UUID | None = Form(None),
+    road_name: str | None = Form(None, max_length=120),
+    # kondisi yang ditandai pelapor; dinilai dengan confidence rendah sampai diverifikasi
+    kondisi: list[str] = Form([]),
 ):
+    if set(kondisi) - KONDISI_PELAPOR:
+        raise HTTPException(422, "Kondisi tidak dikenal")
+    road_name = (road_name or "").strip() or None
     if foto.content_type not in ("image/jpeg", "image/png"):
         raise HTTPException(415, "Hanya JPEG/PNG")
     data = foto.file.read(MAX_BYTES + 1)
@@ -68,9 +77,9 @@ def buat_laporan(
         if user_id and not conn.execute("SELECT 1 FROM users WHERE id = %s", (user_id,)).fetchone():
             raise HTTPException(422, "Pengguna tidak ditemukan")
         conn.execute(
-            "INSERT INTO reports (id, sumber, user_id, geom) "
-            "VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
-            (report_id, sumber, user_id, lon, lat),
+            "INSERT INTO reports (id, sumber, user_id, road_name, geom) "
+            "VALUES (%s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+            (report_id, sumber, user_id, road_name, lon, lat),
         )
         conn.execute(
             "INSERT INTO images (report_id, storage_path) VALUES (%s, %s)",
@@ -80,7 +89,13 @@ def buat_laporan(
         s3().put_object(
             S3_BUCKET, key, io.BytesIO(data), len(data), content_type=foto.content_type
         )
-    job = celery.send_task("proses_laporan", args=[report_id, path])
+    try:
+        job = celery.send_task("proses_laporan", args=[report_id, path, kondisi])
+    except Exception:  # noqa: BLE001 - antrean (Redis) mati: jangan tinggalkan laporan "queued" selamanya
+        with psycopg.connect(DATABASE_URL) as conn:
+            conn.execute("UPDATE reports SET status = 'failed' WHERE id = %s", (report_id,))
+        s3().remove_object(S3_BUCKET, key)
+        raise HTTPException(503, "Antrean analisis sedang tidak tersedia, coba lagi sebentar lagi") from None
     return {"report_id": report_id, "job_id": job.id}
 
 
@@ -94,7 +109,7 @@ def status_job(job_id: str):
     }
 
 
-Profil = Literal["kursi_roda", "tunanetra", "lansia"]
+Profil = Literal["umum", "kursi_roda", "tunanetra", "lansia"]
 BATAS_BARIS = 2000
 
 
@@ -139,15 +154,17 @@ def daftar_temuan(bbox: str, kelas: str | None = None):
 
 
 @app.get("/v1/segments")
-def daftar_ruas(bbox: str, profil: Profil = "kursi_roda"):
-    """GeoJSON ruas dalam bbox + skor profil (null = belum diaudit). Pengganti sementara vector tile."""
+def daftar_ruas(bbox: str, profil: Profil = "umum", semua: bool = False):
+    """GeoJSON ruas dalam bbox + skor profil. Default hanya ruas yang sudah diaudit; `semua=true`
+    ikut mengirim ruas tanpa skor (null). Pengganti sementara vector tile."""
     x1, y1, x2, y2 = parse_bbox(bbox)
     with psycopg.connect(DATABASE_URL) as conn:
         rows = conn.execute(
             "SELECT s.id, s.kota, s.nama, s.panjang_m, sc.skor, sc.kategori, ST_AsGeoJSON(s.geom)::json "
             "FROM segments s LEFT JOIN segment_scores sc ON sc.segment_id = s.id AND sc.profil = %(p)s "
-            "WHERE s.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326) LIMIT %(n)s",
-            {"p": profil, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "n": BATAS_BARIS},
+            "WHERE s.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326) "
+            "AND (%(semua)s OR sc.skor IS NOT NULL) LIMIT %(n)s",
+            {"p": profil, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "n": BATAS_BARIS, "semua": semua},
         ).fetchall()
     return {
         "type": "FeatureCollection",
@@ -206,7 +223,7 @@ ZONA = "Asia/Jakarta"
 LAPORAN_SQL = (
     "SELECT r.id, r.sumber, r.status, r.created_at, ST_X(r.geom) AS lon, ST_Y(r.geom) AS lat, "
     "r.segment_id, COALESCE(r.road_name, s.nama) AS nama, s.kota, r.accessibility_score, "
-    "r.ai_summary, i.blurred AS ada_foto, i.atribusi, "
+    "r.ai_summary, r.skor_profil, i.blurred AS ada_foto, i.atribusi, "
     "COALESCE((SELECT array_agg(DISTINCT f.kelas) FROM findings f WHERE f.image_id = i.id), '{}') AS kelas, "
     "CASE WHEN u.show_name THEN u.id END AS reporter_id, "
     "CASE WHEN u.show_name THEN u.full_name END AS reporter_name, "
@@ -219,14 +236,67 @@ LAPORAN_SQL = (
 
 
 @app.get("/v1/reports")
-def laporan_terbaru(limit: int = Query(12, ge=1, le=50), user_id: uuid.UUID | None = None):
-    """Laporan terbaru (gagal disembunyikan); `user_id` untuk riwayat satu pelapor."""
+def laporan_terbaru(
+    limit: int = Query(12, ge=1, le=500), user_id: uuid.UUID | None = None, bbox: str | None = None
+):
+    """Laporan terbaru (gagal disembunyikan); `user_id` = riwayat satu pelapor, `bbox` = titik di peta."""
+    x1, y1, x2, y2 = parse_bbox(bbox) if bbox else (None,) * 4
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         return conn.execute(
             LAPORAN_SQL + "WHERE r.status <> 'failed' AND (%(u)s::uuid IS NULL OR r.user_id = %(u)s) "
+            "AND (%(x1)s::float IS NULL OR r.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326)) "
             "ORDER BY r.created_at DESC LIMIT %(n)s",
-            {"u": user_id, "n": limit},
+            {"u": user_id, "n": limit, "x1": x1, "y1": y1, "x2": x2, "y2": y2},
         ).fetchall()
+
+
+@app.get("/v1/reports/{report_id}")
+def detail_laporan(report_id: uuid.UUID, viewer: uuid.UUID | None = None):
+    """Satu laporan + temuan + skor ruas. `viewer` (id pengguna yang membuka) → `bisa_hapus`."""
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        lap = conn.execute(LAPORAN_SQL + "WHERE r.id = %s", (report_id,)).fetchone()
+        if not lap:
+            raise HTTPException(404, "Laporan tidak ditemukan")
+        lap["temuan"] = conn.execute(
+            "SELECT f.kelas, f.keparahan, f.confidence, f.terverifikasi FROM findings f "
+            "JOIN images i ON i.id = f.image_id WHERE i.report_id = %s ORDER BY f.confidence DESC",
+            (report_id,),
+        ).fetchall()
+        lap["skor_ruas"] = conn.execute(
+            "SELECT profil, skor, kategori FROM segment_scores WHERE segment_id = %s ORDER BY profil",
+            (lap["segment_id"],),
+        ).fetchall()
+        lap["bisa_hapus"] = bool(
+            viewer
+            and conn.execute(
+                "SELECT 1 FROM reports WHERE id = %s AND user_id = %s", (report_id, viewer)
+            ).fetchone()
+        )
+    return lap
+
+
+# ponytail: kepemilikan dicek dari user_id yang dikirim klien sampai ada JWT (T12)
+@app.delete("/v1/reports/{report_id}", status_code=204)
+def hapus_laporan(report_id: uuid.UUID, user_id: uuid.UUID):
+    """Hapus laporan milik sendiri: foto di MinIO, temuan, lalu skor ruas & poin dihitung ulang."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT r.segment_id, i.storage_path FROM reports r JOIN images i ON i.report_id = r.id "
+            "WHERE r.id = %s AND r.user_id = %s",
+            (report_id, user_id),
+        ).fetchone()
+        if not row:
+            # sama untuk "tidak ada" dan "bukan milikmu" agar id laporan orang lain tidak bisa ditebak
+            raise HTTPException(404, "Laporan tidak ditemukan atau bukan milikmu")
+        segment_id, path = row
+        conn.execute("DELETE FROM reports WHERE id = %s", (report_id,))  # images & findings ikut (CASCADE)
+        if segment_id:
+            conn.execute("SELECT hitung_skor_ruas(%s)", (segment_id,))
+        conn.execute("SELECT hitung_poin_pengguna(%s)", (user_id,))
+        # foto dihapus terakhir: bila DB gagal, transaksi batal dan foto tetap ada
+        bucket, key = path.removeprefix("s3://").split("/", 1)
+        s3().remove_object(bucket, key)
+    return Response(status_code=204)
 
 
 @app.get("/v1/reports/{report_id}/foto")

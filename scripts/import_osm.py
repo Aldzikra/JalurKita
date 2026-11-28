@@ -36,6 +36,8 @@ def main() -> None:
     area.add_argument("--tempat", help="nama tempat Nominatim")
     area.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max")
     a = ap.parse_args()
+    # server Overpass utama kadang tidak terjangkau; mis. OVERPASS_URL=https://maps.mail.ru/osm/tools/overpass/api
+    ox.settings.overpass_url = os.getenv("OVERPASS_URL", ox.settings.overpass_url)
 
     if a.tempat:
         g = ox.graph_from_place(a.tempat, network_type="walk")

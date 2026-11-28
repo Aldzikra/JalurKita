@@ -262,5 +262,6 @@ def proses_gambar(img: np.ndarray) -> tuple[np.ndarray, dict]:
         "m_per_px": m_per_px,
         "estimasi": estimasi,
         "jumlah_diburamkan": len(kotak),
+        "model_deteksi": _model("detector.onnx") is not None,
         "ukuran": list(img.shape[:2]),  # [tinggi, lebar] untuk menggambar bbox di klien
     }

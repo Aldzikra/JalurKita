@@ -1828,7 +1828,7 @@ img.avatar {
 }
 
 .ai-summary::before {
-  content: "Ringkasan AI · ";
+  content: "Ringkasan · ";
   font-weight: 700;
   color: var(--dark);
 }
@@ -1858,4 +1858,232 @@ img.avatar {
 
 .auth-user {
   gap: 8px;
+}
+
+/* ===== Unggah: nama jalan & kondisi ===== */
+.loc-fields .loc-wide {
+  flex-basis: 100%;
+}
+
+.kondisi-set {
+  flex-basis: 100%;
+  border: 0;
+  padding: 0;
+  margin: 4px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kondisi-set legend {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.kondisi-chip {
+  border: 1.5px solid #d9d6cc;
+  background: #fff;
+  color: var(--dark);
+  min-height: 36px;
+}
+
+.kondisi-chip.on {
+  background: var(--dark);
+  border-color: var(--dark);
+  color: #fff;
+}
+
+/* ===== Detail laporan ===== */
+.back-link {
+  display: inline-block;
+  margin-bottom: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+}
+
+.detail-layout {
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.detail-photo-card {
+  flex: 3 1 520px;
+  min-width: 0;
+  border-radius: 24px;
+}
+
+.detail-photo {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--concrete);
+  min-height: 260px;
+}
+
+.detail-photo img {
+  width: 100%;
+  display: block;
+}
+
+.detail-side {
+  flex: 2 1 340px;
+  min-width: 0;
+  border-radius: 24px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.detail-status {
+  position: static;
+  display: inline-block;
+}
+
+.detail-title {
+  font-size: 30px;
+  margin: 10px 0 4px;
+}
+
+.detail-sub {
+  font-size: 15px;
+  margin: 12px 0 0;
+}
+
+.profil-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profil-bar {
+  display: grid;
+  grid-template-columns: 140px 1fr 36px;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.profil-track {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--concrete);
+  overflow: hidden;
+}
+
+.profil-fill {
+  height: 100%;
+  border-radius: 5px;
+  transform-origin: left;
+  animation: grow-right 0.8s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 90ms + 200ms);
+}
+
+@keyframes grow-right {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.temuan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.temuan-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--concrete);
+  font-size: 14px;
+}
+
+.temuan-list li span {
+  color: var(--muted);
+}
+
+.detail-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.btn-danger {
+  background: #fff;
+  color: var(--danger);
+  border: 1.5px solid var(--danger);
+}
+
+.btn-danger:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+.detail-skeleton {
+  height: 480px;
+  border-radius: 24px;
+}
+
+/* kartu yang bisa diklik ke detail */
+.card-link {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.card-link:focus-visible {
+  outline: 3px solid var(--dark);
+  outline-offset: -3px;
+  border-radius: inherit;
+}
+
+/* ===== Peta: titik laporan ===== */
+.map-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text2);
+  padding: 4px 2px;
+}
+
+.map-toggle input {
+  width: 18px;
+  height: 18px;
+}
+
+.map-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-detail-photo {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  border-radius: 12px;
+}
+
+.map-canvas {
+  align-self: flex-start;
 }

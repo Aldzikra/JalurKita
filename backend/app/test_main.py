@@ -70,10 +70,16 @@ def ruas_bertemuan():
             "('uji', 'Jl. Uji', ST_GeomFromText('LINESTRING(106.8 -6.2, 106.801 -6.2)', 4326), 110) "
             "RETURNING id"
         ).fetchone()[0]
+        uid = conn.execute(
+            "INSERT INTO users (role, email, full_name, avatar_url) VALUES "
+            "('warga', %s, 'Uji Pelapor', '/avatars/uji.svg') RETURNING id",
+            (f"uji-{seg}@jalurkita.test",),
+        ).fetchone()[0]
         rid = conn.execute(
-            "INSERT INTO reports (sumber, status, segment_id, geom) VALUES "
-            "('warga', 'done', %s, ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326)) RETURNING id",
-            (seg,),
+            "INSERT INTO reports (sumber, status, segment_id, user_id, accessibility_score, ai_summary, geom) "
+            "VALUES ('warga', 'done', %s, %s, 42, 'Ringkasan uji', "
+            "ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326)) RETURNING id",
+            (seg, uid),
         ).fetchone()[0]
         foto = f"anon/{rid}.jpg"
         main.s3().put_object(main.S3_BUCKET, foto, io.BytesIO(b"jpeg-anon"), 9)
@@ -98,6 +104,7 @@ def ruas_bertemuan():
         conn.execute("DELETE FROM reports WHERE id = %s", (rid,))
         conn.execute("DELETE FROM segment_scores WHERE segment_id = %s", (seg,))
         conn.execute("DELETE FROM segments WHERE id = %s", (seg,))
+        conn.execute("DELETE FROM users WHERE id = %s", (uid,))
 
 
 def test_findings_dalam_bbox(client, ruas_bertemuan):
@@ -124,16 +131,12 @@ def test_segments_geojson_dengan_skor(client, ruas_bertemuan):
     f = next(f for f in fc["features"] if f["id"] == ruas_bertemuan)
     assert f["geometry"]["coordinates"][0] == [106.8, -6.2]
     assert f["properties"]["skor"] == 80 and f["properties"]["kategori"] == "hijau"
-    fc = client.get(
-        "/v1/segments",
-        params={"bbox": "106.79,-6.21,106.81,-6.19", "profil": "tunanetra"},
-    ).json()
-    assert (
-        next(f for f in fc["features"] if f["id"] == ruas_bertemuan)["properties"][
-            "skor"
-        ]
-        is None
-    )
+    # default hanya ruas yang sudah diaudit untuk profil itu; semua=true ikut ruas tanpa skor
+    bbox = "106.79,-6.21,106.81,-6.19"
+    fc = client.get("/v1/segments", params={"bbox": bbox, "profil": "tunanetra"}).json()
+    assert all(f["id"] != ruas_bertemuan for f in fc["features"])
+    fc = client.get("/v1/segments", params={"bbox": bbox, "profil": "tunanetra", "semua": True}).json()
+    assert next(f for f in fc["features"] if f["id"] == ruas_bertemuan)["properties"]["skor"] is None
 
 
 def test_skor_ruas(client, ruas_bertemuan):
@@ -156,7 +159,8 @@ def test_skor_ruas(client, ruas_bertemuan):
 def test_laporan_terbaru_dan_foto(client, ruas_bertemuan):
     rows = client.get("/v1/reports", params={"limit": 50}).json()
     lap = next(r for r in rows if r["segment_id"] == ruas_bertemuan)
-    assert lap["nama"] == "Jl. Uji" and lap["skor"] == 62.5 and lap["kelas"] == ["pkl"]
+    assert lap["nama"] == "Jl. Uji" and lap["accessibility_score"] == 42 and lap["kelas"] == ["pkl"]
+    assert lap["reporter_name"] == "Uji Pelapor" and lap["ai_summary"] == "Ringkasan uji"
     assert lap["ada_foto"] is True and lap["status"] == "done"
     r = client.get(f"/v1/reports/{lap['id']}/foto")
     assert r.status_code == 200 and r.content == b"jpeg-anon"
@@ -186,7 +190,96 @@ def test_statistik(client, ruas_bertemuan):
         t["segment_id"] == ruas_bertemuan and t["laporan"] == 1 for t in st["terburuk"]
     )
     assert st["sorotan"]["hari_ini"] is True and st["sorotan"]["terbaik"] is not None
-    st = client.get("/v1/stats", params={"profil": "lansia"}).json()
-    b = st["sorotan"]["terbaik"]
-    if b["segment_id"] == ruas_bertemuan:  # DB uji bisa berisi ruas lain
-        assert b["nama"] == "Jl. Uji" and b["kelas"] == ["pkl"] and b["report_id"]
+    for b in (st["sorotan"]["terbaik"], st["sorotan"]["terburuk"]):
+        assert b is None or {"id", "accessibility_score", "reporter_name", "ai_summary"} <= b.keys()
+
+
+def test_pengguna_profil_peringkat_dan_anonim(client, ruas_bertemuan):
+    email = f"uji-{ruas_bertemuan}@jalurkita.test"
+    uid = client.get("/v1/users/lookup", params={"email": email.upper()}).json()["id"]
+    assert client.get("/v1/users/lookup", params={"email": "tidak@ada.test"}).status_code == 404
+    prof = client.get(f"/v1/users/{uid}").json()
+    assert prof["full_name"] == "Uji Pelapor" and prof["ruas_dilaporkan"] == 1 and prof["peringkat"] >= 1
+    assert any(u["id"] == uid for u in client.get("/v1/users/leaderboard", params={"limit": 100}).json())
+
+    # memilih anonim: nama, avatar, dan id disembunyikan di laporan & papan peringkat
+    assert client.patch(f"/v1/users/{uid}", json={"show_name": False}).status_code == 200
+    lap = next(r for r in client.get("/v1/reports", params={"user_id": uid}).json())
+    assert lap["reporter_name"] is None and lap["reporter_avatar"] is None and lap["reporter_id"] is None
+    papan = client.get("/v1/users/leaderboard", params={"limit": 100}).json()
+    assert all(u["id"] != uid for u in papan)
+    assert client.get("/v1/users/00000000-0000-0000-0000-000000000000").status_code == 404
+
+
+def test_laporan_dengan_user_tidak_dikenal_ditolak(client):
+    r = kirim(client, user_id="00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 422
+
+
+def id_pelapor_uji(ruas):
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        return str(conn.execute(
+            "SELECT id FROM users WHERE email = %s", (f"uji-{ruas}@jalurkita.test",)
+        ).fetchone()[0])
+
+
+def test_detail_laporan_dan_hak_hapus(client, ruas_bertemuan):
+    uid = id_pelapor_uji(ruas_bertemuan)
+    rid = client.get("/v1/reports", params={"user_id": uid}).json()[0]["id"]
+    d = client.get(f"/v1/reports/{rid}").json()
+    assert d["nama"] == "Jl. Uji" and d["temuan"][0]["kelas"] == "pkl" and d["bisa_hapus"] is False
+    assert [s["profil"] for s in d["skor_ruas"]] == ["kursi_roda", "lansia"]
+    assert client.get(f"/v1/reports/{rid}", params={"viewer": uid}).json()["bisa_hapus"] is True
+    assert client.get("/v1/reports/00000000-0000-0000-0000-000000000000").status_code == 404
+
+
+def test_hapus_laporan_hanya_pemilik(client, ruas_bertemuan):
+    uid = id_pelapor_uji(ruas_bertemuan)
+    rid = client.get("/v1/reports", params={"user_id": uid}).json()[0]["id"]
+    lain = "00000000-0000-0000-0000-000000000000"
+    assert client.delete(f"/v1/reports/{rid}", params={"user_id": lain}).status_code == 404
+    assert client.delete(f"/v1/reports/{rid}", params={"user_id": uid}).status_code == 204
+    assert client.get(f"/v1/reports/{rid}").status_code == 404
+    assert client.get(f"/v1/reports/{rid}/foto").status_code == 404
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        # satu-satunya laporan ruas hilang → ruas kembali "belum diaudit", poin pelapor dihitung ulang
+        assert conn.execute(
+            "SELECT count(*) FROM segment_scores WHERE segment_id = %s", (ruas_bertemuan,)
+        ).fetchone()[0] == 0
+        assert conn.execute("SELECT total_reports FROM users WHERE id = %s", (uid,)).fetchone()[0] == 0
+
+
+def test_kirim_dengan_nama_jalan_dan_kondisi(client, monkeypatch):
+    dikirim = {}
+    monkeypatch.setattr(main.celery, "send_task", lambda nama, args: dikirim.update(args=args) or SimpleNamespace(id="j"))
+    r = client.post("/v1/reports", files={"foto": ("a.jpg", b"\xff\xd8x", "image/jpeg")},
+                    data={"lat": -6.2, "lon": 106.8, "road_name": "  Jln. Dago ", "kondisi": ["pkl", "sampah"]})
+    assert r.status_code == 202, r.text
+    rid = r.json()["report_id"]
+    assert dikirim["args"][2] == ["pkl", "sampah"]
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        assert conn.execute("SELECT road_name FROM reports WHERE id = %s", (rid,)).fetchone()[0] == "Jln. Dago"
+        conn.execute("DELETE FROM reports WHERE id = %s", (rid,))
+    main.s3().remove_object(main.S3_BUCKET, f"mentah/{rid}")
+    assert kirim(client, kondisi="terbang").status_code == 422
+
+
+def test_antrean_mati_laporan_ditandai_gagal(client, monkeypatch):
+    def gagal(*a, **k):
+        raise ConnectionError("redis mati")
+
+    monkeypatch.setattr(main.celery, "send_task", gagal)
+    r = kirim(client)
+    assert r.status_code == 503
+    with psycopg.connect(main.DATABASE_URL) as conn:
+        rid, status = conn.execute(
+            "SELECT id, status FROM reports ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        assert status == "failed"
+        conn.execute("DELETE FROM reports WHERE id = %s", (rid,))
+
+
+def test_laporan_dalam_bbox(client, ruas_bertemuan):
+    dalam = client.get("/v1/reports", params={"bbox": "106.79,-6.21,106.81,-6.19", "limit": 500}).json()
+    assert any(r["nama"] == "Jl. Uji" for r in dalam)
+    assert all(r["nama"] != "Jl. Uji" for r in client.get("/v1/reports", params={"bbox": "0,0,1,1"}).json())

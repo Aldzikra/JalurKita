@@ -31,7 +31,7 @@ export S3_SECRET_KEY := $(MINIO_PASSWORD)
 export MODEL_DIR := $(CURDIR)/ml/models
 export API_URL := http://localhost:$(API_PORT)
 
-.PHONY: help setup models run up down logs infra migrate api worker web test import-osm seed dataset-buahbatu clean
+.PHONY: help setup models run up down logs infra migrate api worker web test import-osm seed rescore dataset-buahbatu clean
 
 help: ## daftar perintah
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -101,6 +101,9 @@ import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 
 dataset-buahbatu: $(VENV) ## unduh foto Mapillary sekitar Buahbatu ke ml/data/raw (butuh MAPILLARY_TOKEN)
 	$(PY) scripts/dataset_mapillary.py $(if $(MAKS),--maks $(MAKS))
+
+rescore: $(VENV) ## hitung ulang skor laporan, ruas, dan poin dengan rumus scoring.py terbaru
+	$(PY) scripts/hitung_ulang_skor.py
 
 seed: $(VENV) models ## seed 5 pengguna + laporan contoh Bandung (foto Wikimedia Commons); butuh `make infra`
 	@$(PSQL) -tAc "SELECT 1 FROM segments WHERE kota = 'bandung' LIMIT 1" | grep -q 1 || \

@@ -10,6 +10,7 @@ function KartuSorotan({ lap, jenis, delay }: { lap: Laporan; jenis: "terbaik" | 
   const baik = jenis === "terbaik";
   return (
     <Reveal as="article" className="highlight-card lift" delay={delay}>
+      <Link href={`/laporan/${lap.id}`} className="card-link" aria-label={`Detail laporan ${namaRuas(lap)}`}>
       <div className={`scene ${baik ? "scene-best" : "scene-worst"}`}>
         {/* eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API */}
         <img className="scene-photo" src={fotoUrl(lap.id)} alt={`Trotoar ${namaRuas(lap)}`} loading="lazy" />
@@ -21,9 +22,7 @@ function KartuSorotan({ lap, jenis, delay }: { lap: Laporan; jenis: "terbaik" | 
           <span className={`highlight-label ${baik ? "safe-text" : "danger-text"}`}>Trotoar {jenis}</span>
           {lap.accessibility_score != null && <ScoreBadge score={Math.round(lap.accessibility_score)} large />}
         </div>
-        <Link href="/peta" className="display highlight-name">
-          {namaRuas(lap)}
-        </Link>
+        <p className="display highlight-name">{namaRuas(lap)}</p>
         <p className="highlight-features">
           {lap.kelas.length ? lap.kelas.map((k) => KELAS_LABEL[k] ?? k).join(" · ") : "Tidak ada halangan terdeteksi"}
         </p>
@@ -36,6 +35,7 @@ function KartuSorotan({ lap, jenis, delay }: { lap: Laporan; jenis: "terbaik" | 
           extra={waktuRelatif(lap.created_at)}
         />
       </div>
+      </Link>
     </Reveal>
   );
 }

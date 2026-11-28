@@ -9,10 +9,10 @@ import {
   fotoUrl,
   getJson,
   namaRuas,
-  type DetailRuas,
+  type DetailLaporan,
   type HasilJob,
 } from "@/lib/api";
-import { PROFIL_LABEL } from "@/lib/data";
+import { PROFIL_LABEL, type Profil } from "@/lib/data";
 import { formatNumber } from "@/lib/format";
 
 type Step = 0 | 1 | 2;
@@ -20,6 +20,8 @@ type Lokasi = { lat: string; lon: string; info: string };
 
 const STEP_LABELS = ["1 Ambil foto", "2 Kirim & analisis AI", "3 Hasil"];
 const MAX_BYTES = 10 * 1024 * 1024;
+// sama dengan KONDISI_PELAPOR di backend
+const KONDISI = ["motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block", "curb_ramp"];
 const TONE: Record<string, "safe" | "warn" | "danger"> = {
   guiding_block: "safe",
   motor_parkir: "warn",
@@ -36,7 +38,9 @@ export default function UploadPage() {
   const [lokasi, setLokasi] = useState<Lokasi>({ lat: "", lon: "", info: "Mencari lokasi…" });
   const [error, setError] = useState<string | null>(null);
   const [hasil, setHasil] = useState<HasilJob | null>(null);
-  const [ruas, setRuas] = useState<DetailRuas | null>(null);
+  const [detail, setDetail] = useState<DetailLaporan | null>(null);
+  const [namaJalan, setNamaJalan] = useState("");
+  const [kondisi, setKondisi] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const batal = useRef(false);
   const poinAwal = useRef(0);
@@ -60,6 +64,7 @@ export default function UploadPage() {
   };
 
   useEffect(() => {
+    batal.current = false; // StrictMode (dev) menjalankan mount → cleanup → mount; tanpa ini polling langsung berhenti
     cariLokasi();
     return () => {
       batal.current = true;
@@ -104,13 +109,15 @@ export default function UploadPage() {
       form.append("lat", String(lat));
       form.append("lon", String(lon));
       if (user) form.append("user_id", user.id);
+      if (namaJalan.trim()) form.append("road_name", namaJalan.trim());
+      kondisi.forEach((k) => form.append("kondisi", k));
       const { job_id } = await getJson<{ job_id: string }>("/reports", { method: "POST", body: form });
       // ponytail: polling 1 detik; ganti SSE/WebSocket bila antrean ramai
       for (let i = 0; i < 90 && !batal.current; i++) {
         const job = await getJson<{ status: string; hasil: HasilJob | null }>(`/jobs/${job_id}`);
         if (job.status === "SUCCESS" && job.hasil) {
           setHasil(job.hasil);
-          if (job.hasil.segment_id) setRuas(await getJson<DetailRuas>(`/segments/${job.hasil.segment_id}/score`));
+          setDetail(await getJson<DetailLaporan>(`/reports/${job.hasil.report_id}`));
           await refresh(); // poin & lencana dihitung worker di DB
           setStep(2);
           return;
@@ -118,6 +125,7 @@ export default function UploadPage() {
         if (job.status === "FAILURE") throw new Error("AI gagal memproses foto ini. Coba foto lain.");
         await new Promise((r) => setTimeout(r, 1000));
       }
+      if (batal.current) return; // halaman ditinggalkan, bukan error
       throw new Error("Analisis terlalu lama. Laporan tetap tersimpan; cek lagi nanti di beranda.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal mengirim laporan.");
@@ -130,18 +138,20 @@ export default function UploadPage() {
     setFile(null);
     setPhotoUrl(null);
     setHasil(null);
-    setRuas(null);
+    setDetail(null);
+    setNamaJalan("");
+    setKondisi([]);
     setError(null);
   };
 
-  const skorUtama = ruas?.skor.find((s) => s.profil === "kursi_roda");
   const [tinggi, lebar] = hasil?.ukuran ?? [1, 1];
 
   return (
     <>
       <h1 className="page-title">Unggah laporan</h1>
       <p className="page-lead">
-        Tanpa penilaian manual. Tanpa kategori. Tanpa kuesioner. AI yang menilai.
+        Foto, lokasi, dan nama jalan sudah cukup. AI menilai fotonya; kamu boleh menandai kondisi yang
+        terlihat agar penilaian lebih akurat (ditinjau relawan).
       </p>
 
       <ol className="steps">
@@ -234,11 +244,37 @@ export default function UploadPage() {
                 Pakai lokasi saya
               </button>
               <p className="photo-meta">{lokasi.info}</p>
+              <label className="loc-wide">
+                Nama jalan
+                <input
+                  value={namaJalan}
+                  maxLength={120}
+                  placeholder="Contoh: Jln. Dago"
+                  onChange={(e) => setNamaJalan(e.target.value)}
+                />
+              </label>
+              <fieldset className="kondisi-set">
+                <legend>Kondisi yang terlihat (opsional)</legend>
+                {KONDISI.map((k) => {
+                  const on = kondisi.includes(k);
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`chip kondisi-chip${on ? " on" : ""}`}
+                      aria-pressed={on}
+                      onClick={() => setKondisi(on ? kondisi.filter((x) => x !== k) : [...kondisi, k])}
+                    >
+                      {KELAS_LABEL[k]}
+                    </button>
+                  );
+                })}
+              </fieldset>
             </div>
           ) : (
             <p className="photo-meta">
               GPS: {lokasi.lat}, {lokasi.lon}
-              {hasil && ` · ${namaRuas({ nama: ruas?.nama ?? null, segment_id: hasil.segment_id })}`}
+              {detail && ` · ${namaRuas(detail)}`}
             </p>
           )}
           {error && (
@@ -251,35 +287,30 @@ export default function UploadPage() {
         <div className="card result-card">
           {step === 2 && hasil ? (
             <div className="result-in">
-              {skorUtama ? (
+              {detail?.accessibility_score != null ? (
                 <>
                   <div className="score-big">
-                    <strong>{Math.round(skorUtama.skor)}</strong>
+                    <strong>{Math.round(detail.accessibility_score)}</strong>
                     <span>/100</span>
                   </div>
-                  <div style={{ fontWeight: 600 }}>Skor ruas untuk kursi roda</div>
+                  <div style={{ fontWeight: 600 }}>Skor aksesibilitas (profil yang paling dirugikan)</div>
                 </>
               ) : (
-                <div className="placeholder-title">
-                  {hasil.segment_id ? "Skor ruas sedang dihitung" : "Lokasi di luar ruas terpetakan (> 15 m)"}
-                </div>
+                <div className="placeholder-title">Menunggu penilaian</div>
               )}
-              <div className="result-summary">
-                {hasil.deteksi.length
-                  ? `${hasil.deteksi.length} objek terdeteksi. `
-                  : "Tidak ada halangan terdeteksi. "}
-                Perkiraan lebar bebas: <strong>{hasil.lebar_bebas_m.toLocaleString("id-ID")} m</strong>
-                {hasil.estimasi && " (perkiraan kasar, tanpa ubin acuan)"}.
-              </div>
-              {ruas && ruas.skor.length > 0 && (
+              {detail?.ai_summary && <div className="result-summary">{detail.ai_summary}</div>}
+              {detail?.skor_profil && (
                 <div className="chip-row">
-                  {ruas.skor.map((s) => (
-                    <span key={s.profil} className={`chip ${s.kategori === "hijau" ? "chip-safe" : ""}`}>
-                      {PROFIL_LABEL[s.profil]} <ScoreBadge score={Math.round(s.skor)} />
+                  {(Object.keys(PROFIL_LABEL) as Profil[]).map((p) => (
+                    <span key={p} className="chip">
+                      {PROFIL_LABEL[p]} <ScoreBadge score={Math.round(detail.skor_profil![p])} />
                     </span>
                   ))}
                 </div>
               )}
+              <Link className="btn btn-dark btn-sm" href={`/laporan/${hasil.report_id}`}>
+                Lihat detail laporan
+              </Link>
 
               <div className="success-banner">Terkirim. Peta dan dashboard telah diperbarui.</div>
               <div className="blur-proof">

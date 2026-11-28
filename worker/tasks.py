@@ -8,7 +8,8 @@ import psycopg
 from celery import Celery
 from minio import Minio
 from pipeline.cv import proses_gambar
-from pipeline.scoring import PROFIL, Temuan, kategori, skor_ruas
+from pipeline.scoring import TANPA_PENALTI, Temuan, skor_semua_profil
+from psycopg.types.json import Jsonb
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://jalurkita:jalurkita@db:5432/jalurkita"
@@ -73,33 +74,15 @@ def temuan_dari_hasil(hasil: dict, ukuran_img: tuple[int, int]) -> list[dict]:
 
 
 def hitung_ulang_skor(conn: psycopg.Connection, segment_id: int) -> None:
-    (panjang,) = conn.execute(
-        "SELECT panjang_m FROM segments WHERE id = %s", (segment_id,)
-    ).fetchone()
-    # ponytail: semua temuan ruas dijumlah tanpa dedup / peluruhan waktu; foto berulang
-    # atas halangan yang sama menumpuk penalti. Tambah dedup saat tiket (T14) ada.
-    # guiding_block dilewati: model belum membedakan utuh vs rusak, jadi ubin utuh
-    # akan dihukum. Masukkan lagi setelah kelas dipisah.
-    temuan = [
-        Temuan(k, s, c)
-        for k, s, c in conn.execute(
-            "SELECT kelas, keparahan, confidence FROM findings WHERE segment_id = %s AND kelas <> 'guiding_block'",
-            (segment_id,),
-        )
-    ]
-    for profil in PROFIL:
-        skor = skor_ruas(temuan, panjang, profil)
-        conn.execute(
-            "INSERT INTO segment_scores (segment_id, profil, skor, kategori) VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (segment_id, profil) DO UPDATE "
-            "SET skor = EXCLUDED.skor, kategori = EXCLUDED.kategori, dihitung_pada = now()",
-            (segment_id, profil, skor, kategori(skor)),
-        )
+    """Skor ruas = rata-rata 5 laporan berskor terbaru (fungsi SQL, migrasi 003)."""
+    conn.execute("SELECT hitung_skor_ruas(%s)", (segment_id,))
 
 
-POIN_LAPORAN = 10  # lihat "Cara mendapatkan poin" di frontend
-POIN_TEMUAN = 5
-LEVEL = ((2000, "Duta Aksesibilitas"), (500, "Penjaga Trotoar"), (0, "Pejalan"))
+# Poin & lencana dihitung fungsi SQL hitung_poin_pengguna (migrasi 003): +10/laporan, +5/temuan.
+# Kondisi yang boleh ditandai pelapor (label manual, diverifikasi relawan nanti).
+KONDISI_PELAPOR = {"motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block",
+                   "curb_ramp"}
+CONF_PELAPOR = 0.6  # label pelapor dibobot lebih rendah daripada temuan terverifikasi
 LABEL = {
     "motor_parkir": "motor parkir",
     "pkl": "lapak PKL",
@@ -112,30 +95,36 @@ LABEL = {
 }
 
 
-def lencana(poin: int) -> str:
-    return next(nama for batas, nama in LEVEL if poin >= batas)
+def skor_laporan(temuan: list[dict]) -> dict[str, float]:
+    """Skor foto per profil (lihat pipeline/scoring.py)."""
+    return skor_semua_profil([Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan])
 
 
-def skor_laporan(temuan: list[dict]) -> float:
-    """Skor kursi roda satu foto, dinormalkan ke ruas 100 m (pembanding antarlaporan)."""
-    return skor_ruas(
-        [Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan if t["kelas"] != "guiding_block"],
-        100,
-        "kursi_roda",
-    )
+def temuan_pelapor(kondisi: list[str], ukuran_img: tuple[int, int], sudah: set[str]) -> list[dict]:
+    """Kondisi yang ditandai pelapor → temuan berkeyakinan rendah (tidak menggandakan deteksi model)."""
+    h, w = ukuran_img
+    return [
+        {"kelas": k, "bbox": [0, 0, w, h], "confidence": CONF_PELAPOR, "keparahan": 2}
+        for k in dict.fromkeys(kondisi)
+        if k in KONDISI_PELAPOR and k not in sudah
+    ]
 
 
 def ringkasan(temuan: list[dict], lebar_m: float, estimasi: bool) -> str:
-    """Ringkasan templat (tanpa LLM) dari temuan dan lebar bebas."""
-    jumlah: dict[str, int] = {}
-    for t in temuan:
-        jumlah[t["kelas"]] = jumlah.get(t["kelas"], 0) + 1
-    bagian = [f"{n} {LABEL.get(k, k.replace('_', ' '))}" for k, n in jumlah.items()]
-    teks = (
-        "Terdeteksi " + (", ".join(bagian[:-1]) + " dan " + bagian[-1] if len(bagian) > 1 else bagian[0]) + "."
-        if bagian
-        else "Tidak ada halangan terdeteksi."
-    )
+    """Ringkasan templat (tanpa LLM): halangan dulu, lalu fasilitas yang ada, lalu lebar bebas."""
+
+    def daftar(kelas: list[str]) -> str:
+        jumlah: dict[str, int] = {}
+        for k in kelas:
+            jumlah[k] = jumlah.get(k, 0) + 1
+        bagian = [f"{n} {LABEL.get(k, k.replace('_', ' '))}" for k, n in jumlah.items()]
+        return ", ".join(bagian[:-1]) + " dan " + bagian[-1] if len(bagian) > 1 else bagian[0]
+
+    halangan = [t["kelas"] for t in temuan if t["kelas"] not in TANPA_PENALTI]
+    fasilitas = [t["kelas"] for t in temuan if t["kelas"] in TANPA_PENALTI]
+    teks = f"Terdeteksi {daftar(halangan)}." if halangan else "Tidak ada halangan terdeteksi."
+    if fasilitas:
+        teks += f" Fasilitas: {daftar(fasilitas)}."
     if not estimasi:
         teks += f" Lebar bebas sekitar {f'{lebar_m:.1f}'.replace('.', ',')} m."
     return teks
@@ -151,8 +140,13 @@ def simpan_hasil(
     lebar_m: float | None,
     estimasi: bool,
     ringkasan_ai: str | None = None,
+    bisa_dinilai: bool = True,
 ) -> int | None:
-    """Map-matching, simpan findings, hitung ulang skor ruas, tandai laporan selesai, beri poin pelapor."""
+    """Map-matching, simpan findings, skor laporan & ruas, tandai selesai, hitung ulang poin pelapor.
+
+    `bisa_dinilai=False` (detector belum ada dan pelapor tidak menandai kondisi): laporan tetap
+    selesai tetapi TANPA skor, supaya "tidak ada yang terdeteksi" tidak dibaca sebagai trotoar sempurna.
+    """
     segment_id = cocokkan_ruas(conn, lon, lat)
     for t in temuan:
         conn.execute(
@@ -161,22 +155,24 @@ def simpan_hasil(
             (image_id, segment_id, t["kelas"], t["bbox"], t["confidence"], t["keparahan"], lebar_m,
              t.get("terverifikasi", False), lon, lat),
         )
-    if segment_id is not None:  # tanpa temuan pun ruas dianggap sudah diaudit
-        hitung_ulang_skor(conn, segment_id)
+    skor = skor_laporan(temuan) if bisa_dinilai else None
+    if bisa_dinilai:
+        teks = ringkasan_ai or ringkasan(temuan, lebar_m or 0, estimasi)
+    else:
+        teks = "Menunggu penilaian: model deteksi belum aktif dan pelapor tidak menandai kondisi trotoar."
     (user_id,) = conn.execute(
         "UPDATE reports r SET status = 'done', segment_id = %(seg)s, "
         "road_name = COALESCE(r.road_name, (SELECT nama FROM segments WHERE id = %(seg)s)), "
-        "accessibility_score = %(skor)s, ai_summary = %(sum)s WHERE id = %(id)s RETURNING user_id",
-        {"seg": segment_id, "skor": skor_laporan(temuan), "id": report_id,
-         "sum": ringkasan_ai or ringkasan(temuan, lebar_m or 0, estimasi)},
+        "skor_profil = %(sp)s, accessibility_score = %(skor)s, ai_summary = %(sum)s "
+        "WHERE id = %(id)s RETURNING user_id",
+        {"seg": segment_id, "id": report_id, "sum": teks, "sp": Jsonb(skor) if skor else None,
+         # skor utama = profil yang paling dirugikan, agar trotoar sulit bagi disabilitas tidak tampil hijau
+         "skor": min(skor.values()) if skor else None},
     ).fetchone()
+    if segment_id is not None:
+        hitung_ulang_skor(conn, segment_id)
     if user_id:
-        (poin,) = conn.execute(
-            "UPDATE users SET total_reports = total_reports + 1, total_points = total_points + %s "
-            "WHERE id = %s RETURNING total_points",
-            (POIN_LAPORAN + POIN_TEMUAN * len(temuan), user_id),
-        ).fetchone()
-        conn.execute("UPDATE users SET badge = %s WHERE id = %s", (lencana(poin), user_id))
+        conn.execute("SELECT hitung_poin_pengguna(%s)", (user_id,))
     return segment_id
 
 
@@ -188,7 +184,7 @@ def _status(report_id: str, status: str) -> None:
 
 
 @app.task(name="proses_laporan")
-def proses_laporan(report_id: str, storage_path: str) -> dict:
+def proses_laporan(report_id: str, storage_path: str, kondisi: list[str] | None = None) -> dict:
     bucket, key = storage_path.removeprefix("s3://").split("/", 1)
     _status(report_id, "processing")
     try:
@@ -223,8 +219,10 @@ def proses_laporan(report_id: str, storage_path: str) -> dict:
                 (f"s3://{bucket}/{anon_key}", report_id),
             ).fetchone()
             temuan = temuan_dari_hasil(hasil, anon.shape[:2])
+            temuan += temuan_pelapor(kondisi or [], anon.shape[:2], {t["kelas"] for t in temuan})
             segment_id = simpan_hasil(
-                conn, report_id, image_id, lon, lat, temuan, hasil["lebar_bebas_m"], hasil["estimasi"]
+                conn, report_id, image_id, lon, lat, temuan, hasil["lebar_bebas_m"], hasil["estimasi"],
+                bisa_dinilai=hasil["model_deteksi"] or bool(kondisi),
             )
     except Exception:
         _status(report_id, "failed")

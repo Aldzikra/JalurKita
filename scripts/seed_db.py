@@ -5,14 +5,16 @@
 3. Laporan contoh dari foto trotoar Bandung berlisensi terbuka (Wikimedia Commons),
    didefinisikan di scripts/seed_data/laporan_bandung.json.
 
-Foto laporan melewai jalur yang sama dengan worker: diunduh ke memori → anonimisasi
-(YuNet + plat) → hanya versi buram yang disimpan. Foto asli tidak pernah disimpan.
+Foto laporan melewati jalur yang sama dengan worker: diunduh ke memori → anonimisasi
+(YuNet + plat) → hanya versi buram yang disimpan ke MinIO → `tasks.simpan_hasil`
+(map-matching, findings, skor ruas, poin pelapor). Foto asli tidak pernah disimpan.
 Label temuan pada laporan contoh adalah label manual (terverifikasi = true), bukan
 keluaran model, karena detector belum dilatih.
 
+Butuh PostGIS (container `db`, bukan PostgreSQL sistem) dan MinIO yang berjalan.
 Idempoten: id laporan = uuid5(judul berkas Commons), laporan yang sudah ada dilewati.
 
-    make seed     # butuh `make infra`, `make models`, dan ruas OSM Bandung (otomatis di Makefile)
+    make seed     # butuh `make infra`; model & ruas OSM Bandung disiapkan otomatis
 """
 
 import io
@@ -40,14 +42,25 @@ BUCKET = os.getenv("S3_BUCKET", "jalurkita-foto")
 TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 NS = uuid.UUID("6f1c2a52-6a8e-4a43-9a3e-6a1b6a0b5e11")  # namespace uuid5 laporan seed
 UA = {"User-Agent": "jalurkita-seed/0.1 (sidewalk accessibility research; python-urllib)"}
+JARAK_TEMPEL_M = 150  # titik perkiraan ditempelkan ke ruas trotoar terdekat dalam radius ini
 
 PENGGUNA = [
+    # (id tetap agar seed idempoten, nama, email, file avatar)
     ("a1000000-0000-4000-8000-000000000001", "Aldzikra Rahmadirizky", "aldzikra@jalurkita.test", "aldzikra-rahmadirizky"),
     ("a1000000-0000-4000-8000-000000000002", "Budi Santoso", "budi@jalurkita.test", "budi-santoso"),
     ("a1000000-0000-4000-8000-000000000003", "Siti Nurhaliza", "siti@jalurkita.test", "siti-nurhaliza"),
     ("a1000000-0000-4000-8000-000000000004", "Raka Pratama", "raka@jalurkita.test", "raka-pratama"),
     ("a1000000-0000-4000-8000-000000000005", "Nabila Putri", "nabila@jalurkita.test", "nabila-putri"),
 ]
+
+
+def cek_postgis(conn: psycopg.Connection) -> None:
+    """Gagal cepat dengan pesan jelas bila DATABASE_URL menunjuk PostgreSQL tanpa PostGIS."""
+    if not conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'postgis'").fetchone():
+        raise SystemExit(
+            "Database ini tidak punya PostGIS. Kemungkinan DATABASE_URL menunjuk PostgreSQL sistem, "
+            "bukan container `db`. Ganti DB_PORT di .env ke port yang bebas lalu `make down && make infra`."
+        )
 
 
 def seed_dasar(conn: psycopg.Connection) -> None:
@@ -63,17 +76,18 @@ def seed_dasar(conn: psycopg.Connection) -> None:
         )
     conn.execute(
         "INSERT INTO api_keys (id, tenant_id, key_hash, aktif) VALUES (%s, %s, %s, true) ON CONFLICT (id) DO NOTHING",
-        (uuid.UUID("11111111-1111-1111-1111-111111111111"), TENANT_ID, "0" * 64),
+        (uuid.UUID("11111111-1111-1111-1111-111111111111"), TENANT_ID, "0" * 64),  # hash dummy, bukan kunci nyata
     )
 
 
 def seed_pengguna(conn: psycopg.Connection) -> None:
+    # total_reports / total_points / badge dihitung dari laporan (simpan_hasil), bukan diisi manual
     for uid, nama, email, avatar in PENGGUNA:
         conn.execute(
-            "INSERT INTO users (id, tenant_id, role, email, created_at) "
-            "VALUES (%s, %s, 'warga', %s, now() - interval '30 days') "
-            "ON CONFLICT (email) DO NOTHING",
-            (uid, TENANT_ID, email),
+            "INSERT INTO users (id, tenant_id, role, email, full_name, avatar_url, created_at) "
+            "VALUES (%s, %s, 'warga', %s, %s, %s, now() - interval '30 days') "
+            "ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, avatar_url = EXCLUDED.avatar_url",
+            (uid, TENANT_ID, email, nama, f"/avatars/{avatar}.svg"),
         )
 
 
@@ -87,74 +101,74 @@ def unduh(url: str) -> bytes:
     raise RuntimeError(f"gagal mengunduh {url}")
 
 
-def lokasi(conn, laporan, dipakai):
-    if "lat" in laporan:
-        return laporan["lon"], laporan["lat"]
-    pola = laporan["cari_ruas"]
-    ke = dipakai.get(pola, 0)
-    dipakai[pola] = ke + 1
-    # Koordinat default Bandung per nama ruas (tanpa PostGIS)
-    koordinat_bandung = {
-        "Jalan Asia Afrika": (-6.9100, 107.6100),
-        "Jalan Braga": (-6.9150, 107.6250),
-        "Jalan Dago": (-6.9200, 107.6300),
-        "Jalan Merdeka": (-6.9050, 107.6150),
-        "Jalan Riau": (-6.9150, 107.6200),
-        "Jalan Cihampelas": (-6.8950, 107.6050),
-    }
-    return koordinat_bandung.get(pola)
+def lokasi(conn: psycopg.Connection, laporan: dict) -> tuple[float, float]:
+    """Titik di ruas trotoar terdekat (≤ 150 m) dari koordinat manifest; tanpa ruas: koordinat apa adanya.
+
+    Di pusat Bandung OSM memetakan trotoar sebagai footway terpisah tanpa nama, jadi pencarian
+    berdasarkan nama jalan tidak bisa dipakai.
+    """
+    row = conn.execute(
+        "WITH t AS (SELECT ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326) g) "
+        "SELECT ST_X(ST_ClosestPoint(s.geom, t.g)), ST_Y(ST_ClosestPoint(s.geom, t.g)) FROM segments s, t "
+        "WHERE ST_DWithin(s.geom::geography, t.g::geography, %(r)s) ORDER BY s.geom <-> t.g LIMIT 1",
+        {"lon": laporan["lon"], "lat": laporan["lat"], "r": JARAK_TEMPEL_M},
+    ).fetchone()
+    return row if row else (laporan["lon"], laporan["lat"])
 
 
-def seed_laporan(conn, laporan, dipakai):
+def seed_laporan(conn: psycopg.Connection, laporan: dict) -> bool:
     rid = uuid.uuid5(NS, laporan["berkas"])
     if conn.execute("SELECT 1 FROM reports WHERE id = %s", (rid,)).fetchone():
-        return False
-    titik = lokasi(conn, laporan, dipakai)
-    if not titik:
-        print(f"  ! dilewati, ruas '{laporan['cari_ruas']}' belum terdaftar: {laporan['berkas']}")
         return False
     img = cv2.imdecode(np.frombuffer(unduh(laporan["url"]), np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError(f"gambar tidak terbaca: {laporan['berkas']}")
+    # sama dengan worker: anonimisasi dulu, gambar asli hanya hidup di memori
     anon = cv.anonimisasi(img, cv.kotak_privasi(img))
     del img
-    lon, lat = titik
-    user_id = PENGGUNA[laporan["pelapor"]][0]
-    geom_text = f"Point({lon} {lat})"
+    ok, buf = cv2.imencode(".jpg", anon, [cv2.IMWRITE_JPEG_QUALITY, 88])  # encode ulang: EXIF hilang
+    if not ok:
+        raise ValueError("gagal encode")
+    key = f"anon/{rid}.jpg"
+    tasks.s3().put_object(BUCKET, key, io.BytesIO(buf.tobytes()), len(buf), content_type="image/jpeg")
+
+    lon, lat = lokasi(conn, laporan)
     conn.execute(
-        "INSERT INTO reports (id, tenant_id, user_id, sumber, status, segment_id, geom, created_at) "
-        "VALUES (%s, %s, %s, 'streetview', 'done', NULL, %s, now() - make_interval(hours => %s))",
-        (rid, TENANT_ID, user_id, geom_text, laporan["jam_lalu"]),
+        "INSERT INTO reports (id, tenant_id, user_id, sumber, status, road_name, geom, created_at) "
+        "VALUES (%s, %s, %s, 'streetview', 'processing', %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), "
+        "now() - make_interval(hours => %s))",
+        (rid, TENANT_ID, PENGGUNA[laporan["pelapor"]][0], laporan["jalan"], lon, lat, laporan["jam_lalu"]),
     )
-    conn.execute(
-        "INSERT INTO images (report_id, storage_path, blurred, atribusi) VALUES (%s, %s, true, %s)",
-        (rid, f"s3://{BUCKET}/anon/{rid}.jpg", laporan["atribusi"]),
-    )
+    (image_id,) = conn.execute(
+        "INSERT INTO images (report_id, storage_path, blurred, atribusi) VALUES (%s, %s, true, %s) RETURNING id",
+        (rid, f"s3://{BUCKET}/{key}", laporan["atribusi"]),
+    ).fetchone()
     h, w = anon.shape[:2]
-    # Simpan findings sederhana tanpa kompleksitas struktur temuan
-    conn.execute(
-        "INSERT INTO findings (image_id, kelas, bbox, confidence, keparahan, lebar_bebas_m, geom) "
-        "VALUES (%s, 'guiding_block', '0,0,%s,%s', 1.0, 1, 0, 'Point(%s %s)')",
-        (conn.execute("SELECT id FROM images WHERE report_id = %s ORDER BY id DESC LIMIT 1", (rid,)).fetchone()[0],
-         w, h, lon, lat),
-    )
+    temuan = [
+        {"kelas": k, "keparahan": s, "confidence": 1.0, "bbox": [0, 0, w, h], "terverifikasi": True}
+        for k, s in laporan["temuan"]
+    ]
+    # ringkasan dari templat yang sama dengan worker; `catatan` manifest hanya untuk peninjau
+    tasks.simpan_hasil(conn, rid, image_id, lon, lat, temuan, laporan.get("lebar_m"), laporan.get("lebar_m") is None)
     return True
 
 
-def main():
+def main() -> None:
     daftar = json.loads((Path(__file__).parent / "seed_data" / "laporan_bandung.json").read_text())
     with psycopg.connect(DB_URL) as conn:
+        cek_postgis(conn)
+        if not tasks.s3().bucket_exists(BUCKET):
+            tasks.s3().make_bucket(BUCKET)
         seed_dasar(conn)
         seed_pengguna(conn)
         conn.commit()
         baru = 0
-        dipakai = {}
         for lap in daftar:
-            if seed_laporan(conn, lap, dipakai):
-                conn.commit()
+            if seed_laporan(conn, lap):
+                conn.commit()  # per laporan: gagal di tengah tidak membatalkan yang sudah masuk
                 baru += 1
                 print(f"  + {lap['jalan']}: {lap['berkas']}")
-            time.sleep(0.5)  # sopan terhadap Wikimedia
+                time.sleep(0.5)  # sopan terhadap Wikimedia
         tanpa_ruas = conn.execute(
             "SELECT count(*) FROM reports WHERE sumber = 'streetview' AND segment_id IS NULL"
         ).fetchone()[0]

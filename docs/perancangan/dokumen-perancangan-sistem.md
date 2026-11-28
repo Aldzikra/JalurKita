@@ -105,10 +105,13 @@ Gateway tidak pernah menjalankan model; semua inferensi lewat antrean agar ungga
 ## Scoring aksesibilitas dan routing
 
 ```
-S(r,p) = 100 * exp( - Σ w_p(t_i) * s_i * c_i / (L_r / 100) )
+S(f,p) = 100 * exp( - Σ w_p(t_i) * s_i * c_i / 12 )        skor satu foto/laporan
+S(r,p) = rata-rata S(f,p) dari ≤ 5 laporan berskor terbaru pada ruas r
 ```
 
-r = ruas, p = profil, t = jenis temuan, s = keparahan (1–3), c = confidence, L = panjang ruas (m).
+r = ruas, p = profil, t = jenis temuan, s = keparahan (1–3), c = confidence. Profil: umum (pejalan kaki tanpa keterbatasan), kursi roda, tunanetra, lansia. Skor utama laporan = profil yang paling dirugikan. Laporan tanpa temuan dari model maupun pelapor tidak diberi skor (menunggu penilaian).
+
+Revisi 28 Nov 2026: rumus lama membagi penalti dengan panjang ruas OSM (sering 10–30 m) sehingga skor hitam-putih 0/100; ditambah bobot `konstruksi` dan `sampah`. Rincian di `worker/pipeline/scoring.py`. Bobot tetap perlu divalidasi komunitas disabilitas.
 
 | Jenis temuan | Kursi roda | Tunanetra | Lansia |
 | --- | --- | --- | --- |

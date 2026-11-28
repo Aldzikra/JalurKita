@@ -73,13 +73,10 @@ def test_lebar_sempit_hanya_bila_skala_terukur():
     ]
 
 
-def test_proses_laporan_end_to_end(monkeypatch, tmp_path):
-    monkeypatch.setattr(cv, "MODEL_DIR", str(tmp_path))  # tanpa model → buram penuh
-    monkeypatch.setattr(
-        cv,
-        "deteksi_objek",
-        lambda img: [cv.Deteksi("motor_parkir", (1, 2, 30, 40), 0.8)],
-    )
+def jalankan_laporan(monkeypatch, tmp_path, kondisi, deteksi):
+    """Buat ruas + laporan sintetis, jalankan proses_laporan, kembalikan (rid, seg, hasil)."""
+    monkeypatch.setattr(cv, "MODEL_DIR", str(tmp_path))  # tanpa model detector
+    monkeypatch.setattr(cv, "deteksi_objek", lambda img: deteksi)
     rid = str(uuid.uuid4())
     key = f"mentah/{rid}"
     with psycopg.connect(tasks.DATABASE_URL) as c:
@@ -88,52 +85,67 @@ def test_proses_laporan_end_to_end(monkeypatch, tmp_path):
             "INSERT INTO reports (id, sumber, geom) VALUES (%s, 'warga', ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326))",
             (rid,),
         )
-        c.execute(
-            "INSERT INTO images (report_id, storage_path) VALUES (%s, %s)",
-            (rid, f"s3://{BUCKET}/{key}"),
-        )
+        c.execute("INSERT INTO images (report_id, storage_path) VALUES (%s, %s)", (rid, f"s3://{BUCKET}/{key}"))
     img = np.random.default_rng(2).integers(0, 256, (48, 64, 3), dtype=np.uint8)
     data = cv2.imencode(".png", img)[1].tobytes()
     tasks.s3().put_object(BUCKET, key, io.BytesIO(data), len(data))
+    return rid, seg, key, img, tasks.proses_laporan(rid, f"s3://{BUCKET}/{key}", kondisi)
+
+
+def bersihkan(rid, seg):
+    tasks.s3().remove_object(BUCKET, f"anon/{rid}.jpg")
+    with psycopg.connect(tasks.DATABASE_URL) as c:
+        c.execute("DELETE FROM reports WHERE id = %s", (rid,))
+        c.execute("DELETE FROM segment_scores WHERE segment_id = %s", (seg,))
+        c.execute("DELETE FROM findings WHERE segment_id = %s", (seg,))
+        c.execute("DELETE FROM segments WHERE id = %s", (seg,))
+
+
+def test_proses_laporan_end_to_end(monkeypatch, tmp_path):
+    rid, seg, key, img, hasil = jalankan_laporan(
+        monkeypatch, tmp_path, ["sampah", "motor_parkir"], [cv.Deteksi("motor_parkir", (1, 2, 30, 40), 0.8)]
+    )
     try:
-        hasil = tasks.proses_laporan(rid, f"s3://{BUCKET}/{key}")
-        assert hasil["segment_id"] == seg and hasil["jumlah_temuan"] == 1
+        # label pelapor "motor_parkir" tidak menggandakan deteksi model
+        assert hasil["segment_id"] == seg and hasil["jumlah_temuan"] == 2
         with pytest.raises(S3Error):
             tasks.s3().stat_object(BUCKET, key)  # asli sudah dihapus
         anon = tasks.s3().get_object(BUCKET, f"anon/{rid}.jpg").read()
-        assert (
-            cv2.imdecode(np.frombuffer(anon, np.uint8), cv2.IMREAD_COLOR).std()
-            < img.std() / 2
-        )
+        assert cv2.imdecode(np.frombuffer(anon, np.uint8), cv2.IMREAD_COLOR).std() < img.std() / 2
         with psycopg.connect(tasks.DATABASE_URL) as c:
-            assert c.execute(
-                "SELECT status, segment_id FROM reports WHERE id = %s", (rid,)
-            ).fetchone() == ("done", seg)
+            status, s, sp, utama = c.execute(
+                "SELECT status, segment_id, skor_profil, accessibility_score FROM reports WHERE id = %s", (rid,)
+            ).fetchone()
+            assert (status, s) == ("done", seg)
+            assert set(sp) == {"umum", "kursi_roda", "tunanetra", "lansia"} and utama == min(sp.values())
             assert c.execute(
                 "SELECT storage_path, blurred FROM images WHERE report_id = %s", (rid,)
             ).fetchone() == (f"s3://{BUCKET}/anon/{rid}.jpg", True)
-            assert c.execute(
-                "SELECT kelas, segment_id FROM findings f JOIN images i ON i.id = f.image_id "
-                "WHERE i.report_id = %s",
-                (rid,),
-            ).fetchall() == [("motor_parkir", seg)]
-            skor = dict(
+            assert sorted(
                 c.execute(
-                    "SELECT profil, skor FROM segment_scores WHERE segment_id = %s",
-                    (seg,),
+                    "SELECT kelas, round(confidence::numeric, 1)::float FROM findings f JOIN images i ON i.id = f.image_id "
+                    "WHERE i.report_id = %s",
+                    (rid,),
                 ).fetchall()
-            )
-            assert set(skor) == {"kursi_roda", "tunanetra", "lansia"}
-            assert (
-                skor["tunanetra"] < skor["lansia"] < 100
-            )  # bobot motor: tunanetra 4, lansia 2
+            ) == [("motor_parkir", 0.8), ("sampah", 0.6)]
+            skor = dict(c.execute("SELECT profil, skor FROM segment_scores WHERE segment_id = %s", (seg,)).fetchall())
+            assert skor == {k: pytest.approx(v, abs=0.06) for k, v in sp.items()}  # 1 laporan: ruas = laporan
+            assert skor["tunanetra"] < skor["lansia"] < 100
     finally:
-        tasks.s3().remove_object(BUCKET, f"anon/{rid}.jpg")
+        bersihkan(rid, seg)
+
+
+def test_tanpa_model_dan_tanpa_label_tidak_dapat_skor_100(monkeypatch, tmp_path):
+    rid, seg, _, _, _ = jalankan_laporan(monkeypatch, tmp_path, [], [])
+    try:
         with psycopg.connect(tasks.DATABASE_URL) as c:
-            c.execute("DELETE FROM reports WHERE id = %s", (rid,))
-            c.execute("DELETE FROM segment_scores WHERE segment_id = %s", (seg,))
-            c.execute("DELETE FROM findings WHERE segment_id = %s", (seg,))
-            c.execute("DELETE FROM segments WHERE id = %s", (seg,))
+            status, sp, utama, teks = c.execute(
+                "SELECT status, skor_profil, accessibility_score, ai_summary FROM reports WHERE id = %s", (rid,)
+            ).fetchone()
+            assert status == "done" and sp is None and utama is None and teks.startswith("Menunggu penilaian")
+            assert c.execute("SELECT count(*) FROM segment_scores WHERE segment_id = %s", (seg,)).fetchone()[0] == 0
+    finally:
+        bersihkan(rid, seg)
 
 
 def test_gambar_rusak_gagal_dan_asli_tetap_dihapus():
@@ -156,20 +168,22 @@ def test_gambar_rusak_gagal_dan_asli_tetap_dihapus():
         c.execute("DELETE FROM reports WHERE id = %s", (rid,))
 
 
-def test_ringkasan_dan_lencana():
+def test_ringkasan():
     t = [{"kelas": "motor_parkir"}, {"kelas": "motor_parkir"}, {"kelas": "pkl"}]
     assert tasks.ringkasan(t, 1.24, False) == "Terdeteksi 2 motor parkir dan 1 lapak PKL. Lebar bebas sekitar 1,2 m."
     assert tasks.ringkasan([], 3.0, True) == "Tidak ada halangan terdeteksi."
-    assert [tasks.lencana(p) for p in (0, 499, 500, 2000)] == [
-        "Pejalan",
-        "Pejalan",
-        "Penjaga Trotoar",
-        "Duta Aksesibilitas",
-    ]
+    assert tasks.ringkasan([{"kelas": "guiding_block"}], 0, True) == (
+        "Tidak ada halangan terdeteksi. Fasilitas: 1 guiding block."
+    )
+
+
+def test_label_pelapor_disaring_dan_tidak_ganda():
+    t = tasks.temuan_pelapor(["pkl", "pkl", "bukan_kelas", "sampah"], (10, 20), {"sampah"})
+    assert t == [{"kelas": "pkl", "bbox": [0, 0, 20, 10], "confidence": 0.6, "keparahan": 2}]
 
 
 def test_skor_laporan_abaikan_guiding_block():
     gb = {"kelas": "guiding_block", "keparahan": 1, "confidence": 0.9}
     motor = {"kelas": "motor_parkir", "keparahan": 2, "confidence": 0.9}
-    assert tasks.skor_laporan([gb]) == 100
-    assert tasks.skor_laporan([gb, motor]) < 100
+    assert tasks.skor_laporan([gb])["tunanetra"] == 100
+    assert tasks.skor_laporan([gb, motor])["tunanetra"] < 100

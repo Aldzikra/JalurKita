@@ -1,6 +1,7 @@
-export type Profil = "kursi_roda" | "tunanetra" | "lansia";
+export type Profil = "umum" | "kursi_roda" | "tunanetra" | "lansia";
 
 export const PROFIL_LABEL: Record<Profil, string> = {
+  umum: "Pejalan kaki umum",
   kursi_roda: "Kursi roda",
   tunanetra: "Tunanetra",
   lansia: "Lansia",

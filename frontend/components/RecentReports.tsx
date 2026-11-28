@@ -49,6 +49,7 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
             const st = STATUS[r.status];
             return (
               <Reveal as="article" key={r.id} className="recent-card lift" delay={i * 70}>
+                <Link href={`/laporan/${r.id}`} className="card-link" aria-label={`Detail laporan ${namaRuas(r)}`}>
                 <div className="recent-photo">
                   {r.ada_foto ? (
                     // eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API
@@ -65,7 +66,11 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
                 <div className="recent-body">
                   <div className="recent-head">
                     <strong className="recent-name">{namaRuas(r)}</strong>
-                    {r.accessibility_score != null && <ScoreBadge score={Math.round(r.accessibility_score)} />}
+                    {r.accessibility_score != null ? (
+                      <ScoreBadge score={Math.round(r.accessibility_score)} />
+                    ) : (
+                      r.status === "done" && <span className="chip chip-sm">Menunggu penilaian</span>
+                    )}
                   </div>
                   <div className="recent-meta recent-reporter">
                     <Avatar src={r.reporter_avatar} name={r.reporter_name} size={22} />
@@ -74,7 +79,7 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
                     </span>
                   </div>
                   {r.ai_summary && <p className="recent-summary">{r.ai_summary}</p>}
-                  {r.status === "done" && (
+                  {r.accessibility_score != null && (
                     <div className="chip-row recent-chips">
                       {r.kelas.length ? (
                         r.kelas.map((k) => (
@@ -88,6 +93,7 @@ export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: 
                     </div>
                   )}
                 </div>
+                </Link>
               </Reveal>
             );
           })}
