@@ -46,7 +46,7 @@ export function RecentReports({ milikSaya = false, judul = "Laporan terbaru" }: 
                 <div className="recent-photo">
                   {r.ada_foto ? (
                     // eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API
-                    <img src={fotoUrl(r.id)} alt={`Foto trotoar ${namaRuas(r)} (wajah & plat diburamkan)`} loading="lazy" />
+                    <img src={fotoUrl(r.id, true)} alt={`Foto trotoar ${namaRuas(r)} (wajah & plat diburamkan)`} loading="lazy" />
                   ) : (
                     <div className="recent-photo-wait">
                       <span className="scene-scan" />

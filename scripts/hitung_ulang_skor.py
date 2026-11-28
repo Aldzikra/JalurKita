@@ -16,9 +16,11 @@ from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 import tasks  # noqa: E402
-from pipeline.scoring import Temuan, penilaian, skor_semua_profil  # noqa: E402
+from pipeline import gemini  # noqa: E402
+from pipeline.scoring import KATEGORI, NAMA_KELAS, NAMA_PROFIL, Temuan, penilaian, profil_terburuk, rincian, skor_semua_profil  # noqa: E402,E501
 
 MENUNGGU = "Menunggu penilaian: model deteksi belum aktif dan pelapor tidak menandai kondisi trotoar."
+PENJELASAN = "--penjelasan" in sys.argv  # buat ulang penjelasan dengan Gemini (butuh GEMINI_API_KEY)
 
 
 def main() -> None:
@@ -39,10 +41,27 @@ def main() -> None:
                 t = [Temuan(x["kelas"], x["keparahan"], x["confidence"]) for x in temuan]
                 skor = skor_semua_profil(t)
                 kat, alasan = penilaian(t, skor)
+                rinci = rincian(t)
+                penjelasan = None
+                if PENJELASAN:
+                    terburuk = profil_terburuk(t, skor)
+                    p = rinci["profil"][terburuk]
+                    penjelasan = gemini.penjelasan({
+                        "skor_akhir": round(skor[terburuk]), "penilaian": KATEGORI[kat],
+                        "kelompok_paling_terdampak": NAMA_PROFIL[terburuk],
+                        "komponen": {rinci["komponen"][k]["label"]: f"{v:g}/{rinci['komponen'][k]['maks']}"
+                                     for k, v in p["komponen"].items()},
+                        "pembatas_skor": p["alasan_batas"],
+                        "kondisi_terdeteksi": sorted({NAMA_KELAS.get(x.kelas, x.kelas) for x in t}),
+                    })
+                # penjelasan lama dipertahankan bila rincian skor tidak berubah; berubah → dibuat ulang / dikosongkan
                 conn.execute(
-                    "UPDATE reports SET status = %s, skor_profil = %s, accessibility_score = %s, "
-                    "penilaian = %s, alasan = %s WHERE id = %s",
-                    (status, Jsonb(skor), min(skor.values()), kat, alasan, rid),
+                    "UPDATE reports SET status = %(st)s, skor_profil = %(sp)s, accessibility_score = %(skor)s, "
+                    "penilaian = %(kat)s, alasan = %(alasan)s, rincian_skor = %(rinci)s, "
+                    "penjelasan = coalesce(%(penj)s, CASE WHEN rincian_skor = %(rinci)s THEN penjelasan END) "
+                    "WHERE id = %(id)s",
+                    {"st": status, "sp": Jsonb(skor), "skor": min(skor.values()), "kat": kat, "alasan": alasan,
+                     "rinci": Jsonb(rinci), "penj": penjelasan, "id": rid},
                 )
             else:
                 conn.execute(

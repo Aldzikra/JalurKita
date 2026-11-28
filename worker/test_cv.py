@@ -1,4 +1,8 @@
 """Tes pipeline CV dengan gambar sintetis dan model ONNX konstan buatan sendiri."""
+import os as _os
+
+_os.environ.pop("GEMINI_API_KEY", None)  # tes tidak pernah memanggil Gemini sungguhan
+
 
 import numpy as np
 import onnx

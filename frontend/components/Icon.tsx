@@ -17,6 +17,7 @@ const PATH: Record<string, string> = {
   laptop: "M5 5h14v10H5zM2 19h20",
   perisaiCek: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
   admin: "M4 6h16M4 12h16M4 18h10",
+  lonceng: "M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4",
   keluar: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h11",
 };
 

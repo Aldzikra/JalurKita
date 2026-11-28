@@ -13,8 +13,11 @@ POSTGRES_PASSWORD ?= jalurkita
 MINIO_USER ?= jalurkita
 MINIO_PASSWORD ?= jalurkita123
 COOKIE_SECURE ?= false
+GEMINI_MODEL ?= gemini-3.5-flash
+GEMINI_MODEL_CADANGAN ?= gemini-3.5-flash-lite
+GEMINI_MODEL_TEKS ?= gemini-3.5-flash-lite
 export DB_PORT REDIS_PORT MINIO_PORT MINIO_CONSOLE_PORT API_PORT POSTGRES_PASSWORD MINIO_USER MINIO_PASSWORD
-export JWT_SECRET COOKIE_SECURE
+export JWT_SECRET COOKIE_SECURE GEMINI_API_KEY GEMINI_MODEL GEMINI_MODEL_CADANGAN GEMINI_MODEL_TEKS
 # API lokal selalu di belakang proxy Next (/api), jadi IP klien dibaca dari X-Forwarded-For
 export TRUST_PROXY := true
 
@@ -93,10 +96,10 @@ worker: $(VENV) ## worker Celery lokal (butuh `make infra` / `make run`)
 web: frontend/node_modules ## dashboard Next.js di :3000
 	cd frontend && npm run dev
 
-test: $(VENV) ## tes worker + backend + typecheck frontend (butuh `make run`)
+test: $(VENV) ## tes worker + backend + typecheck + lint frontend (butuh `make run`)
 	cd worker && ../$(PY) -m pytest -q
 	cd backend && ../$(PY) -m pytest -q
-	cd frontend && npm run typecheck
+	cd frontend && npm run typecheck && npm run lint
 
 # contoh: make import-osm KOTA=bandung TEMPAT="Kota Bandung, Jawa Barat, Indonesia"
 #         make import-osm KOTA=uji BBOX=107.605,-6.915,107.612,-6.908
@@ -110,8 +113,8 @@ dataset-buahbatu: $(VENV) ## unduh foto Mapillary sekitar Buahbatu ke ml/data/ra
 dedup: $(VENV) ## gabungkan laporan duplikat lama (dry-run; TERAPKAN=1 untuk menjalankan)
 	$(PY) scripts/gabung_duplikat.py $(if $(TERAPKAN),--terapkan)
 
-rescore: $(VENV) ## hitung ulang skor laporan, ruas, dan poin dengan rumus scoring.py terbaru
-	$(PY) scripts/hitung_ulang_skor.py
+rescore: $(VENV) ## hitung ulang skor, ruas, poin (PENJELASAN=1: buat ulang penjelasan Gemini)
+	$(PY) scripts/hitung_ulang_skor.py $(if $(PENJELASAN),--penjelasan)
 
 seed: $(VENV) models ## seed 5 pengguna + laporan contoh Bandung (foto Wikimedia Commons); butuh `make infra`
 	@$(PSQL) -tAc "SELECT 1 FROM segments WHERE kota = 'bandung' LIMIT 1" | grep -q 1 || \

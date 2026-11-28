@@ -15,6 +15,22 @@ type Audit = {
   waktu: string;
   email: string | null;
 };
+type Monitoring = {
+  server_error: number;
+  ai_gagal: number;
+  upload_gagal: number;
+  worker_gagal: number;
+  login_gagal: number;
+  laporan_macet: number;
+  antrean_verifikasi: number;
+  peristiwa: { id: number; jenis: string; pesan: string; request_id: string | null; waktu: string }[];
+};
+const NAMA_PERISTIWA: Record<string, string> = {
+  server_error: "Galat server",
+  ai_gagal: "Inferensi AI gagal",
+  upload_gagal: "Upload ditolak",
+  worker_gagal: "Worker gagal",
+};
 type Akun = { id: string; email: string; full_name: string | null; role: Peran; total_reports: number };
 
 const NAMA_PERAN: Record<Peran, string> = {
@@ -40,12 +56,15 @@ const NAMA_AKSI: Record<string, string> = {
   "profil.avatar": "Ganti foto profil",
   "admin.ubah_peran": "Ubah peran",
   "admin.gabung_duplikat": "Gabung duplikat",
+  "admin.tindak_lanjut": "Tindak lanjut ruas",
+  "admin.export_csv": "Export CSV",
 };
 
 function Admin() {
   const { user } = useSession();
   const [ulang, setUlang] = useState(0);
   const { data: audit } = useApi<Audit[]>("/admin/audit?limit=100", 15_000);
+  const { data: mon, error: galatMon } = useApi<Monitoring>("/admin/monitoring", 15_000);
   const { data: akun } = useApi<Akun[]>(`/admin/users?u=${ulang}`);
   const [pesan, setPesan] = useState<string | null>(null);
   const superAdmin = user?.role === "super_admin";
@@ -72,6 +91,52 @@ function Admin() {
           {pesan}
         </div>
       )}
+
+      <h2 className="section-title">Monitoring 24 jam terakhir</h2>
+      {galatMon && <p className="err" role="alert">{galatMon}</p>}
+      <div className="grid-auto">
+        {[
+          { label: "Galat server", v: mon?.server_error },
+          { label: "Inferensi AI gagal", v: mon?.ai_gagal },
+          { label: "Upload ditolak", v: mon?.upload_gagal },
+          { label: "Worker gagal", v: mon?.worker_gagal },
+          { label: "Login gagal", v: mon?.login_gagal },
+          { label: "Laporan macet > 5 menit", v: mon?.laporan_macet },
+          { label: "Antrean verifikasi", v: mon?.antrean_verifikasi },
+        ].map((m) => (
+          <div key={m.label} className="card">
+            <div className="metric-label">{m.label}</div>
+            <div className={`metric${m.v ? " metric-alert" : ""}`}>{m.v ?? "…"}</div>
+          </div>
+        ))}
+      </div>
+      {mon && mon.peristiwa.length > 0 && (
+        <div className="card scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Jenis</th>
+                <th>Pesan</th>
+                <th>Request ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mon.peristiwa.slice(0, 20).map((p) => (
+                <tr key={p.id} className="row-warn">
+                  <td title={new Date(p.waktu).toLocaleString("id-ID")}>{waktuRelatif(p.waktu)}</td>
+                  <td>{NAMA_PERISTIWA[p.jenis] ?? p.jenis}</td>
+                  <td>{p.pesan}</td>
+                  <td><code>{p.request_id ?? "—"}</code></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="photo-meta">
+        Prioritas perbaikan, tindak lanjut, dan export CSV/PDF ada di <a href="/statistik">dashboard pemerintah</a>.
+      </p>
 
       <h2 className="section-title">Pengguna & peran</h2>
       <div className="card scroll-x">
@@ -132,7 +197,7 @@ function Admin() {
               <tr key={a.id} className={a.aksi.includes("gagal") || a.aksi.includes("ulang") ? "row-warn" : undefined}>
                 <td title={new Date(a.waktu).toLocaleString("id-ID")}>{waktuRelatif(a.waktu)}</td>
                 <td>{NAMA_AKSI[a.aksi] ?? a.aksi}</td>
-                <td>{a.email ?? (a.detail?.detail_email as string | undefined) ?? "anonim"}</td>
+                <td>{a.email ?? (a.detail?.email as string | undefined) ?? (a.detail?.detail_email as string | undefined) ?? "anonim"}</td>
                 <td>{a.perangkat ?? "—"}</td>
                 <td>{a.ip ?? "—"}</td>
               </tr>

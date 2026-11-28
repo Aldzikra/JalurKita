@@ -5,7 +5,7 @@ import type { GeoJSONSource, Map as MlMap } from "maplibre-gl";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ScoreBadge } from "@/components/ScoreBadge";
-import { API, KELAS_LABEL, fotoUrl, getJson, namaRuas, waktuRelatif, type DetailRuas, type Laporan } from "@/lib/api";
+import { KELAS_LABEL, fotoUrl, getJson, namaRuas, waktuRelatif, type DetailRuas, type Laporan } from "@/lib/api";
 import { PROFIL_LABEL, type Profil } from "@/lib/data";
 import { TINGKAT, WARNA_BELUM_DINILAI, tingkat, type Tingkat } from "@/lib/format";
 
@@ -161,13 +161,12 @@ export default function MapPage() {
       peta.current?.remove();
       peta.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     opsi.current = { profil, semuaRuas };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ambil ulang data peta (sistem eksternal) saat filter berubah
     muatData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profil, semuaRuas]);
 
   const skorRuas = ruas?.skor.find((s) => s.profil === profil);
@@ -227,7 +226,7 @@ export default function MapPage() {
               <>
                 {laporan.ada_foto && (
                   // eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API
-                  <img className="map-detail-photo" src={fotoUrl(laporan.id)} alt="" />
+                  <img className="map-detail-photo" src={fotoUrl(laporan.id, true)} alt="" />
                 )}
                 <div className="map-detail-name">
                   {namaRuas(laporan)}{" "}

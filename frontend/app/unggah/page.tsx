@@ -51,6 +51,7 @@ export default function UploadPage() {
     );
   };
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- minta GPS sekali saat halaman dibuka (API browser)
   useEffect(cariLokasi, []);
   useEffect(() => () => void (photoUrl && URL.revokeObjectURL(photoUrl)), [photoUrl]);
 

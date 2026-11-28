@@ -8,7 +8,7 @@ import { Reveal } from "@/components/Motion";
 import { Reporter } from "@/components/Reporter";
 import { StatusChip, StatusStepper } from "@/components/Status";
 import { useSession } from "@/components/Session";
-import { KELAS_LABEL, apiFetch, fotoUrl, getJson, namaRuas, waktuRelatif, type DetailLaporan } from "@/lib/api";
+import { KELAS_LABEL, apiFetch, fotoUrl, getJson, namaRuas, waktuRelatif, type DetailLaporan, type Komponen } from "@/lib/api";
 import { PROFIL_LABEL, type Profil } from "@/lib/data";
 import { TINGKAT, scoreColor, tingkat } from "@/lib/format";
 
@@ -93,67 +93,88 @@ function FotoAnalisis({ lap }: { lap: DetailLaporan }) {
   );
 }
 
-/** Rincian skor: skor per kelompok + penalti tiap temuan (dari worker), agar penilaian bisa ditelusuri. */
+const URUTAN_KOMPONEN: Komponen[] = ["lebar", "hambatan", "permukaan", "fasilitas", "keamanan"];
+
+/** Explainable AI: skor = jumlah 5 komponen; tampil per kelompok pengguna + penjelasan bahasa awam. */
 function DetailPenilaian({ lap }: { lap: DetailLaporan }) {
-  const profil = Object.keys(PROFIL_LABEL) as Profil[];
   const r = lap.rincian_skor;
-  const masalah = r?.temuan.filter((t) => profil.some((p) => t.penalti[p] > 0)) ?? [];
+  const profilList = Object.keys(PROFIL_LABEL) as Profil[];
+  // default: kelompok yang paling dirugikan (skor terendah)
+  // sama dengan worker profil_terburuk(): skor terendah, seri → jumlah komponen terendah
+  const nilai = (q: Profil) => [lap.skor_profil?.[q] ?? 100, r?.profil[q]?.jumlah ?? 100];
+  const terburuk = profilList.reduce((a, b) => {
+    const [sa, ja] = nilai(a);
+    const [sb, jb] = nilai(b);
+    return sb < sa || (sb === sa && jb < ja) ? b : a;
+  });
+  const [profil, setProfil] = useState<Profil>(terburuk);
+  if (!r || r.versi !== 2) return null;
+  const p = r.profil[profil];
   return (
-    <Reveal className="card" delay={210}>
+    <Reveal className="card xai" delay={210}>
       <h2 className="card-title">Detail penilaian skor</h2>
-      <div className="profil-bars">
-        {profil.map((p, i) => {
-          const v = Math.round(lap.skor_profil![p]);
+      {lap.penjelasan && (
+        <p className="xai-explain">
+          <span className="xai-badge" title={lap.model_ai ?? undefined}>
+            Penjelasan AI
+          </span>{" "}
+          {lap.penjelasan}
+        </p>
+      )}
+
+      <div className="segmented xai-tabs" role="tablist" aria-label="Kelompok pengguna">
+        {profilList.map((q) => (
+          <button key={q} type="button" role="tab" aria-selected={profil === q} className={profil === q ? "on" : ""}
+            onClick={() => setProfil(q)}>
+            {PROFIL_LABEL[q].replace("Pejalan kaki umum", "Umum")}
+          </button>
+        ))}
+      </div>
+
+      <div className="xai-total">
+        <span>Skor {PROFIL_LABEL[profil].toLowerCase()}</span>
+        <strong style={{ color: scoreColor(p.skor) }}>{Math.round(p.skor)}</strong>
+        <small>/100</small>
+      </div>
+      <ul className="xai-list">
+        {URUTAN_KOMPONEN.map((k, i) => {
+          const maks = r.komponen[k].maks;
+          const v = p.komponen[k];
+          const rasio = v / maks;
+          const sebab = r.temuan.filter((t) => t.komponen === k && t.penalti[profil] > 0);
           return (
-            <div key={p} className="profil-bar">
-              <span>{PROFIL_LABEL[p]}</span>
-              <div className="profil-track">
-                <div className="profil-fill" style={{ width: `${v}%`, background: scoreColor(v), "--i": i } as CSSProperties} />
+            <li key={k}>
+              <div className="xai-row">
+                <span className="xai-label">{r.komponen[k].label}</span>
+                <strong className="xai-value">
+                  {v.toLocaleString("id-ID", { maximumFractionDigits: 1 })}
+                  <small>/{maks}</small>
+                </strong>
               </div>
-              <strong>{v}</strong>
-            </div>
+              <div className="profil-track" aria-hidden="true">
+                <div className="profil-fill" style={{ width: `${rasio * 100}%`, background: scoreColor(rasio * 100), "--i": i } as CSSProperties} />
+              </div>
+              <small className="xai-cause">
+                {sebab.length
+                  ? sebab.map((t) => `${KELAS_LABEL[t.kelas] ?? t.kelas} (−${t.penalti[profil].toLocaleString("id-ID")})`).join(", ")
+                  : "Tidak ada masalah"}
+                {rasio < 0.12 ? " · terblokir" : rasio < 0.35 ? " · kritis" : ""}
+              </small>
+            </li>
           );
         })}
-      </div>
-      {masalah.length > 0 && (
-        <div className="scroll-x score-table-wrap">
-          <table className="score-table">
-            <caption className="sr-only">Penalti per temuan untuk tiap kelompok pengguna</caption>
-            <thead>
-              <tr>
-                <th scope="col">Temuan</th>
-                {profil.map((p) => (
-                  <th key={p} scope="col">
-                    {PROFIL_LABEL[p].replace("Pejalan kaki umum", "Umum")}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {masalah.map((t, i) => (
-                <tr key={i}>
-                  <th scope="row">
-                    {KELAS_LABEL[t.kelas] ?? t.kelas}
-                    <small>
-                      keparahan {t.keparahan} × keyakinan {Math.round(t.confidence * 100)}%
-                    </small>
-                  </th>
-                  {profil.map((p) => (
-                    <td key={p}>−{t.penalti[p].toLocaleString("id-ID")}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      </ul>
+      {p.batas != null ? (
+        <p className="xai-cap" role="note">
+          Jumlah komponen {p.jumlah.toLocaleString("id-ID")}, tetapi skor dibatasi maks. {p.batas} karena{" "}
+          {p.alasan_batas}: satu aspek yang sangat buruk membuat trotoar sulit/tidak bisa dipakai walau aspek lain baik.
+        </p>
+      ) : (
+        <p className="photo-meta">Skor = jumlah kelima komponen.</p>
       )}
       <p className="photo-meta">
-        Skor = 100 × e<sup>−(total penalti ÷ {r?.skala ?? 12})</sup>; penalti = bobot kelompok × keparahan × keyakinan.
-        {r && r.dibatasi_sulit.length > 0 &&
-          ` Kondisi sulit diakses membatasi skor maks. 49 untuk ${r.dibatasi_sulit
-            .map((p) => PROFIL_LABEL[p].toLowerCase())
-            .join(", ")}.`}{" "}
-        Skor utama memakai kelompok yang paling dirugikan.
+        Nilai komponen = poin maksimal × e<sup>−penalti/5</sup>; penalti = bobot kelompok × keparahan × keyakinan.
+        Skor utama laporan memakai kelompok yang paling dirugikan.
       </p>
     </Reveal>
   );
@@ -262,6 +283,7 @@ export default function HasilAnalisisPage() {
   const [tanyaHapus, setTanyaHapus] = useState(false);
   const [menghapus, setMenghapus] = useState(false);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- baca URL browser sekali setelah hidrasi (tidak ada di SSR)
   useEffect(() => setBaru(new URLSearchParams(window.location.search).has("baru")), []);
 
   useEffect(() => {
@@ -427,6 +449,7 @@ export default function HasilAnalisisPage() {
                         {SUMBER[t.sumber]}
                         {t.sumber === "ai" && ` · keyakinan ${Math.round(t.confidence * 100)}%`}
                       </small>
+                      {t.alasan && <small className="finding-why">{t.alasan}</small>}
                     </div>
                     <span className={`severity sev-${t.keparahan}`}>{KEPARAHAN[t.keparahan]}</span>
                   </li>

@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import time
 import uuid
@@ -17,7 +18,7 @@ from minio.error import S3Error
 from minio import Minio
 from psycopg.rows import dict_row
 
-from app import auth
+from app import auth, dss, pantau
 from app.auth import ADMIN_KE_ATAS, PERAN, RELAWAN_KE_ATAS, Saya, audit, butuh_peran, pengguna_opsional, wajib_login
 
 S3_BUCKET = os.getenv("S3_BUCKET", "jalurkita-foto")
@@ -55,8 +56,12 @@ def s3() -> Minio:
     return client
 
 
-app = FastAPI(title="JalurKita API", version="0.2.0")
+pantau.pasang_log("api")
+log = logging.getLogger("jalurkita.api")
+app = FastAPI(title="JalurKita API", version="0.3.0",
+              description="API JalurKita. Dokumentasi lengkap: docs/api.md; skema interaktif: /docs.")
 app.include_router(auth.router)
+app.include_router(dss.router)
 app.middleware("http")(auth.pasang_identitas)
 # Browser memanggil API lewat rewrite Next (same-origin); CORS hanya untuk origin yang didaftarkan.
 app.add_middleware(
@@ -65,7 +70,27 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=["X-Request-ID"],
 )
+
+
+@app.middleware("http")
+async def jejak_request(request: Request, call_next):
+    """Request id + log akses JSON + tangkap galat 500 (dicatat untuk monitoring, detail tidak bocor)."""
+    rid = request.headers.get("x-request-id", "")[:64] or uuid.uuid4().hex[:16]
+    pantau.request_id.set(rid)
+    t0 = time.monotonic()
+    try:
+        resp = await call_next(request)
+    except Exception:
+        log.exception("server_error", extra={"metode": request.method, "path": request.url.path})
+        pantau.catat(DATABASE_URL, "server_error", f"{request.method} {request.url.path}")
+        resp = JSONResponse({"detail": "Terjadi galat di server", "request_id": rid}, status_code=500)
+    resp.headers["X-Request-ID"] = rid
+    if request.url.path != "/health":
+        log.info("akses", extra={"metode": request.method, "path": request.url.path, "status": resp.status_code,
+                                 "ms": round((time.monotonic() - t0) * 1000)})
+    return resp
 
 
 @app.middleware("http")
@@ -103,11 +128,8 @@ def buat_laporan(
     if set(kondisi) - KONDISI_PELAPOR:
         raise HTTPException(422, "Kondisi tidak dikenal")
     road_name = (road_name or "").strip() or None
-    if foto.content_type not in ("image/jpeg", "image/png"):
-        raise HTTPException(415, "Hanya JPEG/PNG")
     data = foto.file.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise HTTPException(413, "Maksimal 10 MB")
+    validasi_foto(foto, data, MAX_BYTES)
     user_id = saya.id if saya else None
     hash_foto = phash(data)
     report_id = str(uuid.uuid4())
@@ -150,7 +172,37 @@ def buat_laporan(
             conn.execute("UPDATE reports SET status = 'failed' WHERE id = %s", (report_id,))
         s3().remove_object(S3_BUCKET, key)
         raise HTTPException(503, "Antrean analisis sedang tidak tersedia, coba lagi sebentar lagi") from None
+    dss.kosongkan_cache()
     return {"report_id": report_id, "job_id": job.id}
+
+
+EKSTENSI = {"JPEG": (".jpg", ".jpeg"), "PNG": (".png",)}
+MAKS_PIKSEL = 40_000_000  # tolak "decompression bomb"
+Image.MAX_IMAGE_PIXELS = MAKS_PIKSEL
+
+
+def validasi_foto(foto: UploadFile, data: bytes, maks: int) -> str:
+    """Ukuran, ekstensi, MIME, dan isi file (magic bytes lewat Pillow) harus sama-sama JPEG/PNG."""
+    def tolak(kode: int, pesan: str):
+        pantau.catat(DATABASE_URL, "upload_gagal", pesan, ukuran=len(data), mime=foto.content_type)
+        raise HTTPException(kode, pesan)
+
+    if len(data) > maks:
+        tolak(413, f"Maksimal {maks // (1024 * 1024)} MB")
+    if not data:
+        tolak(422, "File kosong")
+    if foto.content_type not in ("image/jpeg", "image/png"):
+        tolak(415, "Hanya JPEG/PNG")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            fmt = img.format
+            img.verify()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError):
+        tolak(415, "File bukan gambar JPEG/PNG yang valid")
+    nama = (foto.filename or "").lower()
+    if fmt not in EKSTENSI or ("." in nama and not nama.endswith(EKSTENSI[fmt])):
+        tolak(415, "Ekstensi file tidak cocok dengan isinya")
+    return fmt
 
 
 DUPLIKAT_HASH_MAKS = 6  # jarak Hamming dHash 64-bit; foto sama/serupa ≈ 0–6
@@ -353,13 +405,14 @@ def detail_laporan(report_id: uuid.UUID, saya: Saya | None = Depends(pengguna_op
         if not lap:
             raise HTTPException(404, "Laporan tidak ditemukan")
         lap["temuan"] = conn.execute(
-            "SELECT f.kelas, f.keparahan, f.confidence, f.terverifikasi, f.sumber, f.bbox FROM findings f "
+            "SELECT f.kelas, f.keparahan, f.confidence, f.terverifikasi, f.sumber, f.bbox, f.alasan FROM findings f "
             "JOIN images i ON i.id = f.image_id WHERE i.report_id = %s ORDER BY f.confidence DESC",
             (report_id,),
         ).fetchall()
-        lap["rincian_skor"] = conn.execute(
-            "SELECT rincian_skor FROM reports WHERE id = %s", (report_id,)
-        ).fetchone()["rincian_skor"]
+        lap.update(conn.execute(
+            "SELECT r.rincian_skor, r.penjelasan, r.model_ai, r.tindak_lanjut_pada, r.tindak_lanjut_catatan "
+            "FROM reports r WHERE r.id = %s", (report_id,)
+        ).fetchone())
         lap["skor_ruas"] = conn.execute(
             "SELECT profil, skor, kategori FROM segment_scores WHERE segment_id = %s ORDER BY profil",
             (lap["segment_id"],),
@@ -402,8 +455,8 @@ def hapus_laporan(report_id: uuid.UUID, request: Request, saya: Saya = Depends(w
 
 
 @app.get("/v1/reports/{report_id}/foto")
-def foto_laporan(report_id: uuid.UUID):
-    """Foto teranonimisasi saja; foto mentah tidak pernah dilayani."""
+def foto_laporan(report_id: uuid.UUID, ukuran: Literal["penuh", "kecil"] = "penuh"):
+    """Foto teranonimisasi saja; foto mentah tidak pernah dilayani. `kecil` = thumbnail 480 px untuk kartu."""
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute(
             "SELECT storage_path FROM images WHERE report_id = %s AND blurred",
@@ -412,17 +465,40 @@ def foto_laporan(report_id: uuid.UUID):
     if not row:
         raise HTTPException(404, "Foto tidak tersedia")
     bucket, key = row[0].removeprefix("s3://").split("/", 1)
-    resp = s3().get_object(bucket, key)
-    try:
-        data = resp.read()
-    finally:
-        resp.close()
-        resp.release_conn()
+    if ukuran == "kecil":
+        try:
+            data = _baca(bucket, f"thumb/{report_id}.jpg")
+        except S3Error:
+            data = _buat_thumbnail(bucket, key, report_id)  # laporan lama: dibuat sekali, lalu disimpan
+    else:
+        data = _baca(bucket, key)
     return Response(
         data,
         media_type="image/jpeg",
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+
+def _baca(bucket: str, key: str) -> bytes:
+    resp = s3().get_object(bucket, key)
+    try:
+        return resp.read()
+    finally:
+        resp.close()
+        resp.release_conn()
+
+
+def _buat_thumbnail(bucket: str, key: str, report_id: uuid.UUID) -> bytes:
+    asli = _baca(bucket, key)
+    try:
+        img = Image.open(io.BytesIO(asli)).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        return asli
+    img.thumbnail((480, 480))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=80)
+    s3().put_object(bucket, f"thumb/{report_id}.jpg", io.BytesIO(buf.getvalue()), buf.tell(), content_type="image/jpeg")
+    return buf.getvalue()
 
 
 def _laporan_sorotan(conn: psycopg.Connection, terbaik: bool, sejak: str | None) -> dict | None:
@@ -437,7 +513,11 @@ def _laporan_sorotan(conn: psycopg.Connection, terbaik: bool, sejak: str | None)
 
 @app.get("/v1/stats")
 def statistik(profil: Profil = "kursi_roda"):
-    """Ringkasan untuk beranda dan dashboard pemerintah."""
+    """Ringkasan untuk beranda (cache TTL singkat; dikosongkan saat ada laporan baru)."""
+    return dss.cache(f"stats:{profil}", lambda: _statistik(profil))
+
+
+def _statistik(profil: str) -> dict:
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         ringkas = conn.execute(
             "SELECT count(*) AS total, "
@@ -595,8 +675,7 @@ MAX_AVATAR = 3 * 1024 * 1024
 def unggah_avatar(request: Request, foto: UploadFile = File(...), saya: Saya = Depends(wajib_login)):
     """Foto profil: divalidasi & di-encode ulang (EXIF/GPS terbuang), dipotong persegi 256 px."""
     data = foto.file.read(MAX_AVATAR + 1)
-    if len(data) > MAX_AVATAR:
-        raise HTTPException(413, "Maksimal 3 MB")
+    validasi_foto(foto, data, MAX_AVATAR)
     try:
         img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     except (UnidentifiedImageError, OSError):
@@ -611,6 +690,29 @@ def unggah_avatar(request: Request, foto: UploadFile = File(...), saya: Saya = D
                         content_type="image/jpeg")
         audit(conn, request, saya.id, "profil.avatar")
     return {"avatar_url": url}
+
+
+@app.get("/v1/me/notifikasi")
+def notifikasi_saya(limit: int = Query(30, ge=1, le=100), saya: Saya = Depends(wajib_login)):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        items = conn.execute(
+            "SELECT id, jenis, judul, isi, report_id, dibaca, dibuat FROM notifikasi WHERE user_id = %s "
+            "ORDER BY dibuat DESC LIMIT %s", (saya.id, limit)).fetchall()
+        (belum,) = conn.execute("SELECT count(*) AS n FROM notifikasi WHERE user_id = %s AND NOT dibaca",
+                                (saya.id,)).fetchone().values()
+    return {"belum_dibaca": belum, "items": items}
+
+
+class BacaNotif(BaseModel):
+    ids: list[int] | None = Field(None, max_length=100)  # None = tandai semua
+
+
+@app.post("/v1/me/notifikasi/baca", status_code=204)
+def baca_notifikasi(body: BacaNotif, saya: Saya = Depends(wajib_login)):
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("UPDATE notifikasi SET dibaca = true WHERE user_id = %s AND NOT dibaca "
+                     "AND (%s::bigint[] IS NULL OR id = ANY(%s))", (saya.id, body.ids, body.ids))
+    return Response(status_code=204)
 
 
 @app.get("/v1/me/reports")

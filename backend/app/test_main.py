@@ -33,6 +33,14 @@ def sql(q, args=()):
 
 
 @pytest.fixture(autouse=True)
+def bersihkan_peristiwa():
+    """Peristiwa monitoring yang dibuat tes tidak boleh tertinggal di dashboard admin."""
+    (awal,) = sql("SELECT coalesce(max(id), 0) FROM peristiwa_sistem")[0]
+    yield
+    sql("DELETE FROM peristiwa_sistem WHERE id > %s", (awal,))
+
+
+@pytest.fixture(autouse=True)
 def bersihkan_batas():
     # rate limit login/register per IP berlaku lintas tes (IP TestClient sama)
     sql("DELETE FROM percobaan_login WHERE ip = 'testclient'")
@@ -80,6 +88,13 @@ def foto_jpeg(warna=(200, 100, 50), pola=False) -> bytes:
     return buf.getvalue()
 
 
+def foto_unik() -> bytes:
+    """Noise acak: dHash berbeda tiap panggilan, jadi tidak pernah dianggap duplikat foto lain."""
+    buf = io.BytesIO()
+    Image.frombytes("L", (64, 48), os.urandom(64 * 48)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
 def titik_acak() -> dict:
     """Koordinat unik di laut selatan Jawa agar kiriman antar-tes tidak dianggap duplikat."""
     import random
@@ -87,10 +102,10 @@ def titik_acak() -> dict:
     return {"lat": round(-9 - random.random(), 6), "lon": round(110 + random.random(), 6)}
 
 
-def kirim(client, headers=None, foto=b"\xff\xd8bukan-foto", **form):
+def kirim(client, headers=None, foto=None, nama="a.jpg", mime="image/jpeg", **form):
     return client.post(
         "/v1/reports",
-        files={"foto": ("a.jpg", foto, "image/jpeg")},
+        files={"foto": (nama, foto if foto is not None else foto_unik(), mime)},
         data={**titik_acak(), **form},
         headers=headers or {},
     )
@@ -145,6 +160,13 @@ def test_laporan_tersimpan_dengan_geom_lon_lat(client):
     r = kirim(client, sumber="dashcam", lat=-6.25, lon=106.85)  # (lat, lon) di form → (lon, lat) di PostGIS
     assert r.status_code == 202, r.text
     rid = r.json()["report_id"]
+    try:
+        _cek_geom(rid)
+    finally:
+        hapus_laporan_uji(rid)
+
+
+def _cek_geom(rid):
     row = sql(
         "SELECT r.sumber, r.status, round(ST_X(r.geom)::numeric, 1)::float, round(ST_Y(r.geom)::numeric, 1)::float, "
         "ST_SRID(r.geom), i.storage_path, i.blurred, r.user_id "
@@ -154,8 +176,7 @@ def test_laporan_tersimpan_dengan_geom_lon_lat(client):
     assert row[:5] == ("dashcam", "queued", 106.9, -6.3, 4326)  # 106.85 / -6.25 dibulatkan 1 desimal
     assert row[5] == f"s3://{main.S3_BUCKET}/mentah/{rid}" and row[6] is False
     assert row[7] is None  # tanpa token = anonim
-    assert main.s3().get_object(main.S3_BUCKET, f"mentah/{rid}").read() == b"\xff\xd8bukan-foto"
-    hapus_laporan_uji(rid)
+    assert main.s3().get_object(main.S3_BUCKET, f"mentah/{rid}").read()[:2] == b"\xff\xd8"
 
 
 def test_pelapor_hanya_dari_jwt_bukan_dari_form(client, buat_akun):
@@ -558,3 +579,99 @@ def test_laporan_ditolak_hanya_terlihat_pemilik(client, ruas_bertemuan, buat_aku
     assert all(r["id"] != rid for r in client.get("/v1/reports", params={"limit": 500}).json())
     sendiri = client.get("/v1/me/reports", headers=masuk(client, ruas_bertemuan.akun)).json()
     assert [r["status"] for r in sendiri if r["id"] == rid] == ["ditolak"]
+
+
+def test_upload_ditolak_bila_isi_mime_atau_ekstensi_tidak_cocok(client):
+    assert kirim(client, foto=b"\xff\xd8bukan-foto").status_code == 415  # magic bytes palsu
+    assert kirim(client, foto=b"").status_code == 422
+    assert kirim(client, nama="a.php").status_code == 415  # ekstensi tidak cocok dengan isi JPEG
+    assert kirim(client, mime="text/html").status_code == 415
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(png, "PNG")
+    assert kirim(client, foto=png.getvalue(), nama="a.jpg", mime="image/png").status_code == 415
+    besar = kirim(client, foto=b"\xff" * (main.MAX_BYTES + 1))
+    assert besar.status_code == 413
+    assert sql("SELECT count(*) FROM peristiwa_sistem WHERE jenis = 'upload_gagal' "
+               "AND waktu > now() - interval '1 minute'")[0][0] >= 5
+
+
+def test_rute_privat_butuh_jwt(client):
+    """Semua rute yang mengubah data atau membaca data pribadi menolak request tanpa token."""
+    publik = {("GET", "/health"), ("GET", "/v1/reports"), ("GET", "/v1/reports/{report_id}"),
+              ("GET", "/v1/reports/{report_id}/foto"), ("GET", "/v1/stats"), ("GET", "/v1/dashboard"),
+              ("GET", "/v1/users/leaderboard"), ("GET", "/v1/users/{user_id}"), ("GET", "/v1/users/{user_id}/avatar"),
+              ("GET", "/v1/segments"), ("GET", "/v1/segments/{segment_id}/score"), ("GET", "/v1/findings"),
+              ("GET", "/v1/jobs/{job_id}"), ("POST", "/v1/reports"),  # laporan anonim diizinkan
+              ("POST", "/v1/auth/register"), ("POST", "/v1/auth/login"), ("POST", "/v1/auth/refresh"),
+              ("POST", "/v1/auth/logout"), ("POST", "/v1/auth/forgot-password"), ("POST", "/v1/auth/reset-password")}
+    contoh = {"report_id": uuid.uuid4(), "user_id": uuid.uuid4(), "segment_id": 1, "sesi_id": uuid.uuid4(), "job_id": "x"}
+    for r in main.app.routes:
+        for m in getattr(r, "methods", set()) - {"HEAD", "OPTIONS"}:
+            if (m, r.path) in publik or not r.path.startswith("/v1"):
+                continue
+            res = client.request(m, r.path.format(**contoh), json={})
+            assert res.status_code == 401, f"{m} {r.path} → {res.status_code}"
+
+
+def test_request_id_dan_galat_500_tidak_bocor(client, monkeypatch):
+    assert client.get("/health", headers={"X-Request-ID": "abc123"}).headers["x-request-id"] == "abc123"
+    monkeypatch.setattr(main.dss, "_dashboard", lambda p: 1 / 0)
+    main.dss.kosongkan_cache()
+    r = TestClient(main.app, raise_server_exceptions=False).get("/v1/dashboard?profil=lansia")
+    assert r.status_code == 500 and "ZeroDivision" not in r.text and r.json()["request_id"]
+    assert sql("SELECT count(*) FROM peristiwa_sistem WHERE jenis = 'server_error' AND request_id = %s",
+               (r.json()["request_id"],))[0][0] == 1
+
+
+def test_dashboard_prioritas_dan_tindak_lanjut_mengirim_notifikasi(client, ruas_bertemuan, buat_akun):
+    main.dss.kosongkan_cache()
+    d = client.get("/v1/dashboard?profil=umum").json()
+    assert set(d["persen_penilaian"]) == {"aman", "perhatian", "sulit", "tidak_layak"}
+    assert len(d["tren_mingguan"]) == 12 and len(d["tren_bulanan"]) == 12
+    seg = ruas_bertemuan.seg
+    pelapor = ruas_bertemuan.akun
+    sql("UPDATE users SET notif_status = true WHERE id = %s", (pelapor.id,))
+    admin = buat_akun("admin")
+    h = masuk(client, admin)
+    assert client.post(f"/v1/admin/segments/{seg}/tindak-lanjut", json={"catatan": "x"}, headers=h).status_code == 422
+    r = client.post(f"/v1/admin/segments/{seg}/tindak-lanjut", json={"catatan": "Dijadwalkan perbaikan"}, headers=h)
+    assert r.status_code == 200 and r.json()["laporan"] >= 1
+    hp = masuk(client, pelapor)
+    n = client.get("/v1/me/notifikasi", headers=hp).json()
+    assert n["belum_dibaca"] >= 1 and n["items"][0]["jenis"] == "ditindaklanjuti"
+    assert client.post("/v1/me/notifikasi/baca", json={}, headers=hp).status_code == 204
+    assert client.get("/v1/me/notifikasi", headers=hp).json()["belum_dibaca"] == 0
+    # warga biasa tidak boleh menandai tindak lanjut
+    assert client.post(f"/v1/admin/segments/{seg}/tindak-lanjut", json={"catatan": "abc"},
+                       headers=hp).status_code == 403
+
+
+def test_export_csv_aman_dari_formula_injection(client, buat_akun):
+    pelapor = buat_akun()
+    (rid,) = sql("INSERT INTO reports (sumber, status, user_id, ai_summary, road_name, geom) VALUES "
+                 "('warga', 'done', %s, '=HYPERLINK(\"http://jahat\")', '+Jl. Uji', "
+                 "ST_SetSRID(ST_MakePoint(110.5, -9.5), 4326)) RETURNING id", (pelapor.id,))[0]
+    assert client.get("/v1/admin/export/laporan.csv").status_code == 401
+    assert client.get("/v1/admin/export/laporan.csv", headers=masuk(client, pelapor)).status_code == 403
+    r = client.get("/v1/admin/export/laporan.csv", headers=masuk(client, buat_akun("admin")))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    baris = next(b for b in r.text.splitlines() if str(rid) in b)
+    assert "'=HYPERLINK" in baris and "'+Jl. Uji" in baris
+
+
+def test_argon2id_parameter_eksplisit():
+    h = auth.hash_password("rahasia-panjang")
+    assert h.startswith("$argon2id$") and "m=65536,t=3,p=4" in h
+
+
+def test_thumbnail_dibuat_sekali_untuk_laporan_lama(client, ruas_bertemuan):
+    rid = ruas_bertemuan.rid
+    besar = io.BytesIO()
+    Image.new("RGB", (1600, 1200), (90, 90, 90)).save(besar, "JPEG")
+    main.s3().put_object(main.S3_BUCKET, f"anon/{rid}.jpg", io.BytesIO(besar.getvalue()), besar.tell())
+    try:
+        r = client.get(f"/v1/reports/{rid}/foto?ukuran=kecil")
+        assert r.status_code == 200 and max(Image.open(io.BytesIO(r.content)).size) == 480
+        assert main.s3().stat_object(main.S3_BUCKET, f"thumb/{rid}.jpg").size == len(r.content)
+    finally:
+        main.s3().remove_object(main.S3_BUCKET, f"thumb/{rid}.jpg")

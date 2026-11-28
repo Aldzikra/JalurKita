@@ -47,6 +47,9 @@ services:
       S3_ACCESS_KEY: ${MINIO_USER:-jalurkita}
       S3_SECRET_KEY: ${MINIO_PASSWORD:-jalurkita123}
       MODEL_DIR: /models
+      # opsional: deteksi & penjelasan dengan Gemini (hanya foto teranonimisasi yang dikirim)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
     volumes:
       - ./ml/models:/models:ro
     depends_on: [redis, db, minio]

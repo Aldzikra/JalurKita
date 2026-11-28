@@ -66,6 +66,11 @@ def anonimisasi(img: np.ndarray, kotak: list[tuple[int, int, int, int]]) -> np.n
     return out
 
 
+def privasi_presisi() -> bool:
+    """True bila model wajah & plat ada; tanpa keduanya seluruh foto diburamkan (fail-safe)."""
+    return bool(_model("wajah.onnx") and _model("plat.onnx"))
+
+
 def kotak_privasi(img: np.ndarray) -> list[tuple[int, int, int, int]]:
     """Kotak wajah + plat. Tanpa salah satu model → seluruh gambar (fail-safe)."""
     h, w = img.shape[:2]

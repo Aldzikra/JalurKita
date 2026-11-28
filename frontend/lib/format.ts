@@ -11,7 +11,7 @@ export const TINGKAT: Record<Tingkat, { label: string; warna: string; teks: stri
   aman: { label: "Aman", warna: "#2E7D32", teks: "#FFFFFF" },
   perhatian: { label: "Perlu Perhatian", warna: "#F2A900", teks: "#2F2F2F" },
   sulit: { label: "Sulit Diakses", warna: "#C2410C", teks: "#FFFFFF" },
-  tidak_layak: { label: "Tidak Layak Digunakan", warna: "#B71C1C", teks: "#FFFFFF" },
+  tidak_layak: { label: "Tidak Layak Digunakan", warna: "#7F1D1D", teks: "#FFFFFF" },
 };
 export const WARNA_BELUM_DINILAI = "#9E9E9E";
 

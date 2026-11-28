@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from "react";
 import { Icon } from "@/components/Icon";
 import { CountUp, Reveal } from "@/components/Motion";
 import { Avatar } from "@/components/Reporter";
@@ -51,10 +51,6 @@ function Profil() {
   const [filter, setFilter] = useState<(typeof FILTER)[number]["id"]>("semua");
   const fotoRef = useRef<HTMLInputElement>(null);
   const { data: laporan } = useApi<Laporan[]>("/me/reports?limit=500", 20_000);
-
-  useEffect(() => {
-    if (user) setForm({ full_name: user.full_name ?? "", username: user.username ?? "", bio: user.bio ?? "" });
-  }, [user, edit]);
 
   if (!user) return <div className="card skeleton" style={{ height: 320 }} aria-busy="true" />;
 
@@ -158,7 +154,10 @@ function Profil() {
                 <span className="chip">Peringkat #{user.peringkat}</span>
               </div>
               <div className="row-actions">
-                <button type="button" className="btn btn-tonal btn-sm" onClick={() => setEdit(true)}>
+                <button type="button" className="btn btn-tonal btn-sm" onClick={() => {
+                    setForm({ full_name: user.full_name ?? "", username: user.username ?? "", bio: user.bio ?? "" });
+                    setEdit(true);
+                  }}>
                   <Icon nama="edit" size={18} /> Edit profil
                 </button>
                 <button type="button" className="btn btn-text btn-sm" onClick={async () => { await logout(); router.push("/"); }}>
@@ -329,7 +328,7 @@ function Profil() {
                 <span className="history-thumb">
                   {l.ada_foto && (
                     // eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API
-                    <img src={fotoUrl(l.id)} alt="" loading="lazy" />
+                    <img src={fotoUrl(l.id, true)} alt="" loading="lazy" />
                   )}
                 </span>
                 <span className="history-main">

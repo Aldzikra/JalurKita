@@ -27,6 +27,51 @@ export type Statistik = {
   sorotan: { hari_ini: boolean; terbaik: Laporan | null; terburuk: Laporan | null };
 };
 
+export type Periode = { periode: string; laporan: number; rata_skor: number | null };
+
+/** /v1/dashboard: ringkasan pengambilan keputusan pemda (backend/app/dss.py). */
+export type Dashboard = {
+  total: number;
+  verifikasi: number;
+  hari_ini: number;
+  ditindaklanjuti: number;
+  rata_skor: number | null;
+  ruas_diaudit: number;
+  ruas_kritis: number;
+  dinilai: number;
+  jumlah_penilaian: Partial<Record<Tingkat, number>>;
+  persen_penilaian: Record<Tingkat, number>;
+  prioritas: {
+    segment_id: number;
+    nama: string | null;
+    kota: string | null;
+    skor: number;
+    kategori: Tingkat;
+    laporan: number;
+    konfirmasi: number;
+    report_id: string | null;
+    ringkasan: string | null;
+    tindak_lanjut_pada: string | null;
+    prioritas: number;
+    hambatan: string[] | null;
+  }[];
+  hambatan: { kelas: string; jumlah: number }[];
+  tren_mingguan: Periode[];
+  tren_bulanan: Periode[];
+  wilayah: { wilayah: string; laporan: number; rata_skor: number | null; kritis: number }[];
+  per_kecamatan_tersedia: boolean;
+};
+
+export type Notifikasi = {
+  id: number;
+  jenis: "analisis_selesai" | "perlu_verifikasi" | "diverifikasi" | "ditolak" | "ditindaklanjuti" | "badge";
+  judul: string;
+  isi: string | null;
+  report_id: string | null;
+  dibaca: boolean;
+  dibuat: string;
+};
+
 export type Laporan = {
   id: string;
   sumber: string;
@@ -55,6 +100,19 @@ export type Laporan = {
   reporter_points: number | null;
 };
 
+export type Komponen = "lebar" | "hambatan" | "permukaan" | "fasilitas" | "keamanan";
+
+/** Penjelasan skor dari worker (pipeline/scoring.py rincian(), versi 2: skor = jumlah komponen). */
+export type RincianSkor = {
+  versi: number;
+  komponen: Record<Komponen, { label: string; maks: number }>;
+  profil: Record<
+    Profil,
+    { komponen: Record<Komponen, number>; jumlah: number; batas: number | null; alasan_batas: string | null; skor: number }
+  >;
+  temuan: { kelas: string; keparahan: number; confidence: number; komponen: Komponen | null; penalti: Record<Profil, number> }[];
+};
+
 export type DetailLaporan = Laporan & {
   temuan: {
     kelas: string;
@@ -63,13 +121,14 @@ export type DetailLaporan = Laporan & {
     terverifikasi: boolean;
     sumber: "ai" | "pelapor" | "relawan";
     bbox: [number, number, number, number];
+    alasan: string | null;
   }[];
   skor_ruas: { profil: Profil; skor: number; kategori: Kategori }[];
-  rincian_skor: {
-    skala: number;
-    temuan: { kelas: string; keparahan: number; confidence: number; penalti: Record<Profil, number> }[];
-    dibatasi_sulit: Profil[];
-  } | null;
+  rincian_skor: RincianSkor | null;
+  penjelasan: string | null;
+  model_ai: string | null;
+  tindak_lanjut_pada: string | null;
+  tindak_lanjut_catatan: string | null;
   bisa_hapus: boolean;
   bisa_verifikasi: boolean;
   milik_saya: boolean;
@@ -137,7 +196,7 @@ export const KELAS_LABEL: Record<string, string> = {
   konstruksi: "Konstruksi",
 };
 
-export const fotoUrl = (reportId: string) => `${API}/reports/${reportId}/foto`;
+export const fotoUrl = (reportId: string, kecil = false) => `${API}/reports/${reportId}/foto${kecil ? "?ukuran=kecil" : ""}`;
 
 export const namaRuas = (r: { nama: string | null; segment_id: number | null }) =>
   r.nama ?? (r.segment_id ? `Ruas #${r.segment_id}` : "Lokasi tanpa nama jalan");

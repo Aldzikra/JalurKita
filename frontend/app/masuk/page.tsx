@@ -20,6 +20,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca URL browser sekali setelah hidrasi (tidak ada di SSR)
     setInfo({ lanjut: tujuanAman(q.get("lanjut")), habis: q.has("habis") });
   }, []);
 

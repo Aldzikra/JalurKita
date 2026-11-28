@@ -1,16 +1,32 @@
-from pipeline.scoring import PROFIL, Temuan, kategori, penilaian, skor_foto, skor_semua_profil
+from pipeline.scoring import KOMPONEN, PROFIL, Temuan, kategori, komponen, penilaian, rincian, skor_foto, skor_semua_profil
 
 
 def test_foto_bersih_skor_100():
     assert skor_semua_profil([]) == {p: 100 for p in PROFIL}
 
 
-def test_tidak_lagi_hitam_putih():
-    # satu motor parkir ringan masih layak, bukan langsung 0 seperti rumus lama
+def test_kalibrasi_kasus_nyata():
+    # satu motor parkir ringan masih layak; hambatan berat menutup jalur → tidak layak
     assert kategori(skor_foto([Temuan("motor_parkir", 1, 1.0)], "kursi_roda")) == "aman"
-    assert kategori(skor_foto([Temuan("motor_parkir", 2, 1.0)], "kursi_roda")) == "perhatian"
-    assert kategori(skor_foto([Temuan("pkl", 3, 1.0)], "kursi_roda")) == "sulit"
-    assert kategori(skor_foto([Temuan("lebar_sempit", 3, 1.0), Temuan("pkl", 3, 1.0)], "kursi_roda")) == "tidak_layak"
+    assert kategori(skor_foto([Temuan("pkl", 1, 1.0), Temuan("motor_parkir", 1, 1.0)], "kursi_roda")) == "sulit"
+    assert kategori(skor_foto([Temuan("pkl", 3, 1.0)], "tunanetra")) == "tidak_layak"
+    assert kategori(skor_foto([Temuan("lebar_sempit", 3, 1.0)], "kursi_roda")) == "tidak_layak"
+
+
+def test_skor_adalah_jumlah_komponen():
+    t = [Temuan("motor_parkir", 1, 1.0)]
+    nilai = komponen(t, "kursi_roda")
+    assert set(nilai) == set(KOMPONEN) and sum(m for _, m, _ in KOMPONEN.values()) == 100
+    assert skor_foto(t, "kursi_roda") == round(sum(nilai.values()), 1)  # tanpa batas: skor = jumlah
+    assert nilai["hambatan"] < 25 and nilai["lebar"] == 30
+
+
+def test_rincian_menjelaskan_batas_kritis():
+    r = rincian([Temuan("pkl", 3, 1.0)])
+    t = r["profil"]["tunanetra"]
+    assert t["skor"] == 24 and t["batas"] == 24 and "hambatan" in t["alasan_batas"]
+    assert t["jumlah"] > t["skor"]  # jumlah komponen dipotong aturan aspek kritis
+    assert r["temuan"][0]["komponen"] == "hambatan"
 
 
 def test_konstruksi_dan_sampah_menurunkan_skor():
@@ -49,3 +65,9 @@ def test_penilaian_aman_menyebut_fasilitas():
     t = [Temuan("guiding_block", 1, 1.0)]
     kat, alasan = penilaian(t, skor_semua_profil(t))
     assert kat == "aman" and "guiding block" in alasan
+
+
+def test_alasan_menyebut_komponen_dan_penyebab():
+    t = [Temuan("lubang_rusak", 2, 1.0), Temuan("motor_parkir", 2, 1.0)]
+    kat, alasan = penilaian(t, skor_semua_profil(t))
+    assert kat == "tidak_layak" and "kondisi permukaan" in alasan and "/20" in alasan and "lubang" in alasan

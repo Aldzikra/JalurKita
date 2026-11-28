@@ -27,6 +27,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from psycopg.rows import dict_row
+
+from app.pantau import samarkan_email
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -57,7 +59,8 @@ if len(SECRET) < 32:
     log.warning("JWT_SECRET belum diset: memakai kunci acak sementara, semua sesi hilang saat restart")
     SECRET = secrets.token_hex(32)
 
-_hasher = PasswordHasher()  # default argon2id
+# Argon2id eksplisit = profil RFC 9106 "low memory" (t=3, m=64 MiB, p=4); hash lama otomatis di-rehash saat login
+_hasher = PasswordHasher(time_cost=3, memory_cost=64 * 1024, parallelism=4, hash_len=32, salt_len=16)
 _HASH_PALSU = _hasher.hash(secrets.token_hex(16))  # agar waktu respons email tak dikenal = email dikenal
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
@@ -276,7 +279,9 @@ def login(body: Masuk, request: Request, response: Response):
         ok = cek_password(row[1] if row else None, body.password)
         conn.execute("INSERT INTO percobaan_login (email, ip, berhasil) VALUES (%s, %s, %s)", (email, ip, ok))
         if not ok:
-            audit(conn, request, row[0] if row else None, "auth.login_gagal", detail_email=email)
+            # email disamarkan: log & audit tidak boleh jadi daftar email yang bisa dipanen
+            audit(conn, request, row[0] if row else None, "auth.login_gagal", email=samarkan_email(email))
+            log.warning("login_gagal", extra={"email": samarkan_email(email), "ip": ip})
             raise HTTPException(401, "Email atau kata sandi salah")
         uid, hash_, role = row
         if _hasher.check_needs_rehash(hash_):

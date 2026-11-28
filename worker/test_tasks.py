@@ -1,4 +1,8 @@
 """Tes integrasi worker: butuh PostGIS + MinIO (`docker compose up -d db minio`), env ke localhost."""
+import os as _os
+
+_os.environ.pop("GEMINI_API_KEY", None)  # tes tidak pernah memanggil Gemini sungguhan
+
 
 import io
 import os
@@ -73,7 +77,16 @@ def test_lebar_sempit_hanya_bila_skala_terukur():
     ]
 
 
-def jalankan_laporan(monkeypatch, tmp_path, kondisi, deteksi):
+@pytest.fixture(autouse=True)
+def bersihkan_peristiwa():
+    with psycopg.connect(tasks.DATABASE_URL) as c:
+        (awal,) = c.execute("SELECT coalesce(max(id), 0) FROM peristiwa_sistem").fetchone()
+    yield
+    with psycopg.connect(tasks.DATABASE_URL) as c:
+        c.execute("DELETE FROM peristiwa_sistem WHERE id > %s", (awal,))
+
+
+def jalankan_laporan(monkeypatch, tmp_path, kondisi, deteksi, user_id=None):
     """Buat ruas + laporan sintetis, jalankan proses_laporan, kembalikan (rid, seg, hasil)."""
     monkeypatch.setattr(cv, "MODEL_DIR", str(tmp_path))  # tanpa model detector
     monkeypatch.setattr(cv, "deteksi_objek", lambda img: deteksi)
@@ -82,8 +95,9 @@ def jalankan_laporan(monkeypatch, tmp_path, kondisi, deteksi):
     with psycopg.connect(tasks.DATABASE_URL) as c:
         seg = buat_ruas(c)
         c.execute(
-            "INSERT INTO reports (id, sumber, geom) VALUES (%s, 'warga', ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326))",
-            (rid,),
+            "INSERT INTO reports (id, sumber, user_id, geom) "
+            "VALUES (%s, 'warga', %s, ST_SetSRID(ST_MakePoint(106.8005, -6.2), 4326))",
+            (rid, user_id),
         )
         c.execute("INSERT INTO images (report_id, storage_path) VALUES (%s, %s)", (rid, f"s3://{BUCKET}/{key}"))
     img = np.random.default_rng(2).integers(0, 256, (48, 64, 3), dtype=np.uint8)
@@ -94,6 +108,7 @@ def jalankan_laporan(monkeypatch, tmp_path, kondisi, deteksi):
 
 def bersihkan(rid, seg):
     tasks.s3().remove_object(BUCKET, f"anon/{rid}.jpg")
+    tasks.s3().remove_object(BUCKET, f"thumb/{rid}.jpg")
     with psycopg.connect(tasks.DATABASE_URL) as c:
         c.execute("DELETE FROM reports WHERE id = %s", (rid,))
         c.execute("DELETE FROM segment_scores WHERE segment_id = %s", (seg,))
@@ -215,7 +230,7 @@ def test_verifikasi_relawan_setuju_dan_tolak(monkeypatch, tmp_path):
                 "WHERE i.report_id = %s", (rid,)).fetchall()
             assert temuan == [("curb_tinggi", "relawan", True, 1.0)]  # tanda pelapor "pkl" diganti
             sp, rinci = c.execute("SELECT skor_profil, rincian_skor FROM reports WHERE id = %s", (rid,)).fetchone()
-            assert sp["kursi_roda"] <= 49 and "kursi_roda" in rinci["dibatasi_sulit"]
+            assert sp["kursi_roda"] <= 49 and rinci["profil"]["kursi_roda"]["batas"] == 49
             assert rinci["temuan"][0]["penalti"]["kursi_roda"] == 8.0  # bobot 4 × keparahan 2 × 1,0
         assert tasks.verifikasi_laporan(rid, "tolak")["status"] == "ditolak"
         with psycopg.connect(tasks.DATABASE_URL) as c:
@@ -223,3 +238,42 @@ def test_verifikasi_relawan_setuju_dan_tolak(monkeypatch, tmp_path):
             assert c.execute("SELECT count(*) FROM segment_scores WHERE segment_id = %s", (seg,)).fetchone()[0] == 0
     finally:
         bersihkan(rid, seg)
+
+
+def test_gemini_menambah_deteksi_alasan_dan_notifikasi(monkeypatch, tmp_path):
+    akun = None
+    with psycopg.connect(tasks.DATABASE_URL) as c:
+        (akun,) = c.execute(
+            "INSERT INTO users (role, email, full_name, notif_status) VALUES ('citizen', %s, 'Uji Gemini', true) "
+            "RETURNING id", (f"gemini-{uuid.uuid4().hex[:6]}@jalurkita.test",)).fetchone()
+    monkeypatch.setattr(tasks.cv, "privasi_presisi", lambda: True)
+    monkeypatch.setattr(tasks.gemini, "deteksi", lambda img: {
+        "trotoar_terlihat": True, "ringkasan": "Motor menutup trotoar.", "lebar_bebas_m": 0.8, "model": "gemini-uji",
+        "deteksi": [{"kelas": "motor_parkir", "bbox": [1, 2, 30, 40], "confidence": 0.9, "keparahan": 3,
+                     "alasan": "Tiga motor parkir di trotoar."}]})
+    monkeypatch.setattr(tasks.gemini, "penjelasan", lambda data: f"Hambatan {data['komponen']['Hambatan']}.")
+    rid, seg, _, _, hasil = jalankan_laporan(monkeypatch, tmp_path, [], [], user_id=akun)
+    try:
+        with psycopg.connect(tasks.DATABASE_URL) as c:
+            status, ringkas, penj, model, lebar, est = c.execute(
+                "SELECT status, ai_summary, penjelasan, model_ai, lebar_bebas_m, lebar_estimasi FROM reports "
+                "WHERE id = %s", (rid,)).fetchone()
+            assert status == "done" and ringkas == "Motor menutup trotoar." and model == "gemini-uji"
+            assert penj.startswith("Hambatan ") and "/25" in penj
+            assert lebar == pytest.approx(0.8) and est is True  # perkiraan AI, bukan ukuran
+            assert c.execute("SELECT alasan FROM findings f JOIN images i ON i.id = f.image_id WHERE i.report_id = %s",
+                             (rid,)).fetchone() == ("Tiga motor parkir di trotoar.",)
+            assert c.execute("SELECT jenis FROM notifikasi WHERE report_id = %s", (rid,)).fetchall() == [
+                ("analisis_selesai",)]
+            assert tasks.s3().stat_object(BUCKET, f"thumb/{rid}.jpg").size > 0
+    finally:
+        bersihkan(rid, seg)
+        with psycopg.connect(tasks.DATABASE_URL) as c:
+            c.execute("DELETE FROM users WHERE id = %s", (akun,))
+
+
+def test_foto_buram_total_tidak_dikirim_ke_gemini(monkeypatch, tmp_path):
+    """Tanpa model wajah/plat seluruh foto diburamkan; mengirimnya ke AI hanya menghasilkan "tidak ada trotoar"."""
+    monkeypatch.setattr(tasks.gemini, "deteksi", lambda img: pytest.fail("foto buram total tidak boleh dikirim"))
+    rid, seg, _, _, _ = jalankan_laporan(monkeypatch, tmp_path, [], [])
+    bersihkan(rid, seg)

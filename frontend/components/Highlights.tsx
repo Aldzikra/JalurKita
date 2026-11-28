@@ -13,7 +13,7 @@ function KartuSorotan({ lap, jenis, delay }: { lap: Laporan; jenis: "terbaik" | 
       <Link href={`/laporan/${lap.id}`} className="card-link" aria-label={`Detail laporan ${namaRuas(lap)}`}>
       <div className={`scene ${baik ? "scene-best" : "scene-worst"}`}>
         {/* eslint-disable-next-line @next/next/no-img-element -- foto teranonimisasi dari API */}
-        <img className="scene-photo" src={fotoUrl(lap.id)} alt={`Trotoar ${namaRuas(lap)}`} loading="lazy" />
+        <img className="scene-photo" src={fotoUrl(lap.id, true)} alt={`Trotoar ${namaRuas(lap)}`} loading="lazy" />
         <span className="scene-scan" aria-hidden="true" />
         {lap.atribusi && <span className="photo-credit">{lap.atribusi}</span>}
       </div>

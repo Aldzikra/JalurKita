@@ -54,16 +54,12 @@ export function CountUp({ value, durasi = 900, suffix = "" }: { value: number; d
   const dari = useRef(0);
 
   useEffect(() => {
-    if (tanpaGerak()) {
-      setTampil(value);
-      dari.current = value;
-      return;
-    }
+    const d = tanpaGerak() ? 0 : durasi; // reduced motion: langsung nilai akhir di frame pertama
     const awal = dari.current;
     const t0 = performance.now();
     let id = 0;
     const langkah = (t: number) => {
-      const p = Math.min(1, (t - t0) / durasi);
+      const p = d ? Math.min(1, (t - t0) / d) : 1;
       const v = awal + (value - awal) * (1 - (1 - p) ** 3);
       setTampil(v);
       if (p < 1) id = requestAnimationFrame(langkah);

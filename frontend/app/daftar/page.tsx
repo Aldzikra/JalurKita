@@ -16,6 +16,7 @@ export default function DaftarPage() {
 
   useEffect(() => {
     const p = new URLSearchParams(window.location.search).get("lanjut");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- baca URL browser sekali setelah hidrasi (tidak ada di SSR)
     if (p && p.startsWith("/") && !p.startsWith("//")) setLanjut(p);
   }, []);
 
