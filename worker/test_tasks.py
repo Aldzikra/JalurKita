@@ -199,3 +199,27 @@ def test_skor_laporan_abaikan_guiding_block():
     motor = {"kelas": "motor_parkir", "keparahan": 2, "confidence": 0.9}
     assert tasks.skor_laporan([gb])["tunanetra"] == 100
     assert tasks.skor_laporan([gb, motor])["tunanetra"] < 100
+
+
+def test_verifikasi_relawan_setuju_dan_tolak(monkeypatch, tmp_path):
+    rid, seg, _, _, _ = jalankan_laporan(monkeypatch, tmp_path, ["pkl"], [])
+    try:
+        with psycopg.connect(tasks.DATABASE_URL) as c:
+            assert c.execute("SELECT status FROM reports WHERE id = %s", (rid,)).fetchone() == ("verifikasi",)
+        # relawan mengganti tanda pelapor dengan kondisi yang benar: trotoar tinggi tanpa ramp
+        hasil = tasks.verifikasi_laporan(rid, "setuju", ["curb_tinggi"])
+        assert hasil["status"] == "done" and hasil["penilaian"] == "sulit"
+        with psycopg.connect(tasks.DATABASE_URL) as c:
+            temuan = c.execute(
+                "SELECT kelas, sumber, terverifikasi, confidence FROM findings f JOIN images i ON i.id = f.image_id "
+                "WHERE i.report_id = %s", (rid,)).fetchall()
+            assert temuan == [("curb_tinggi", "relawan", True, 1.0)]  # tanda pelapor "pkl" diganti
+            sp, rinci = c.execute("SELECT skor_profil, rincian_skor FROM reports WHERE id = %s", (rid,)).fetchone()
+            assert sp["kursi_roda"] <= 49 and "kursi_roda" in rinci["dibatasi_sulit"]
+            assert rinci["temuan"][0]["penalti"]["kursi_roda"] == 8.0  # bobot 4 × keparahan 2 × 1,0
+        assert tasks.verifikasi_laporan(rid, "tolak")["status"] == "ditolak"
+        with psycopg.connect(tasks.DATABASE_URL) as c:
+            # laporan ditolak tidak lagi ikut skor ruas
+            assert c.execute("SELECT count(*) FROM segment_scores WHERE segment_id = %s", (seg,)).fetchone()[0] == 0
+    finally:
+        bersihkan(rid, seg)

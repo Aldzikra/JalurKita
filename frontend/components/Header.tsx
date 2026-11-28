@@ -16,6 +16,14 @@ const NAV = [
   { href: "/statistik", label: "Statistik", ikon: "statistik" },
 ] as const;
 
+/** Tautan tambahan sesuai peran (hanya tampilan; akses tetap dijaga server). */
+function navPeran(role?: string) {
+  const tambahan: { href: string; label: string }[] = [];
+  if (role && ["volunteer", "admin", "super_admin"].includes(role)) tambahan.push({ href: "/verifikasi", label: "Verifikasi" });
+  if (role && ["admin", "super_admin"].includes(role)) tambahan.push({ href: "/admin", label: "Admin" });
+  return tambahan;
+}
+
 export function Header() {
   const pathname = usePathname();
   const { user } = useSession();
@@ -33,7 +41,7 @@ export function Header() {
           </Link>
 
           <nav aria-label="Navigasi utama" className="top-nav">
-            {NAV.map((item) => (
+            {[...NAV, ...navPeran(user?.role)].map((item) => (
               <Link
                 key={item.href}
                 href={item.href}

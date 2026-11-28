@@ -29,8 +29,10 @@ Kerjakan berurutan. Centang `[x]` saat selesai dan tambahkan catatan singkat bil
 
 ## Fase 2: GEMASTIK
 
-- [ ] T12 Auth JWT + role, API key ter-hash, rate limit Redis
-- [ ] T13 Antrean verifikasi relawan (`confidence < 0.5`) + `POST /v1/findings/{id}/verify`
+- [x] T12 Auth JWT + role, API key ter-hash, rate limit Redis
+  - Catatan (2026-11-28): JWT HS256 (access 15 menit di memori; refresh 7 hari di cookie httpOnly SameSite=Strict, hash SHA-256 di tabel `sesi`, dirotasi, pemakaian ulang mencabut sesi), Argon2id, peran citizen/volunteer/admin/super_admin, middleware + dependency (`backend/app/auth.py`), `/v1/me`, sesi per perangkat, audit log, security headers, CORS. Rate limit login memakai tabel `percobaan_login` di Postgres (bukan Redis): 5 gagal/email/15 menit, 30/IP. **Belum:** API key pihak ketiga (tabel `api_keys` sudah ada), rate limit umum per endpoint, reset password lewat email.
+- [x] T13 Antrean verifikasi relawan (`confidence < 0.5`) + `POST /v1/findings/{id}/verify`
+  - Catatan (2026-11-28): per laporan, bukan per temuan: `GET /v1/verifikasi`, `POST /v1/reports/{id}/verifikasi` (setuju + kondisi final / tolak → status `ditolak`), dinilai ulang worker (`verifikasi_laporan`). Relawan tidak bisa memverifikasi laporan sendiri.
 - [ ] T14 Tiket perbaikan + deteksi ulang foto sesudah
 - [ ] T15 Routing pgRouting per profil (`GET /v1/route`)
 - [ ] T16 Metering `usage_logs` + `GET /v1/usage`

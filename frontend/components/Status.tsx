@@ -5,6 +5,7 @@ export const STATUS: Record<StatusLaporan, { label: string; cls: string }> = {
   processing: { label: "Sedang Dianalisis AI", cls: "status-run" },
   verifikasi: { label: "Menunggu Verifikasi", cls: "status-verify" },
   done: { label: "Selesai", cls: "status-done" },
+  ditolak: { label: "Ditolak relawan", cls: "status-rejected" },
 };
 
 const LANGKAH: { status: StatusLaporan; label: string; ket: string }[] = [
@@ -21,16 +22,21 @@ export function StatusChip({ status }: { status: StatusLaporan }) {
 
 /** Progres 4 tahap yang mengikuti status di DB; tahap verifikasi ditandai "dilewati" bila tidak perlu. */
 export function StatusStepper({ status, perluVerifikasi }: { status: StatusLaporan; perluVerifikasi: boolean }) {
-  const posisi = LANGKAH.findIndex((l) => l.status === status);
+  const ditolak = status === "ditolak";
+  const langkah = ditolak
+    ? [...LANGKAH.slice(0, 3), { status: "ditolak" as const, label: "Ditolak relawan", ket: "Tidak memenuhi kriteria laporan" }]
+    : LANGKAH;
+  const posisi = langkah.findIndex((l) => l.status === status);
   return (
     <ol className="stepper" aria-label="Progres analisis laporan">
-      {LANGKAH.map((l, i) => {
+      {langkah.map((l, i) => {
         const dilewati = l.status === "verifikasi" && status === "done" && !perluVerifikasi;
-        const keadaan = i < posisi || (i === posisi && status === "done") ? "selesai" : i === posisi ? "aktif" : "nanti";
+        const akhir = status === "done" || ditolak;
+        const keadaan = i < posisi || (i === posisi && akhir) ? (ditolak && i === posisi ? "tolak" : "selesai") : i === posisi ? "aktif" : "nanti";
         return (
           <li key={l.status} className={`step step-${dilewati ? "lewat" : keadaan}`} aria-current={keadaan === "aktif" ? "step" : undefined}>
             <span className="step-dot" aria-hidden="true">
-              {keadaan === "selesai" && !dilewati ? "✓" : i + 1}
+              {keadaan === "tolak" ? "✕" : keadaan === "selesai" && !dilewati ? "✓" : i + 1}
             </span>
             <span className="step-text">
               <strong>{l.label}</strong>

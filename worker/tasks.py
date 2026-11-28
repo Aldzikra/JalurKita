@@ -8,7 +8,14 @@ import psycopg
 from celery import Celery
 from minio import Minio
 from pipeline.cv import proses_gambar
-from pipeline.scoring import NAMA_KELAS, TANPA_PENALTI, Temuan, penilaian, skor_semua_profil
+from pipeline.scoring import (
+    NAMA_KELAS,
+    TANPA_PENALTI,
+    Temuan,
+    penilaian,
+    rincian,
+    skor_semua_profil,
+)
 from psycopg.types.json import Jsonb
 
 DATABASE_URL = os.getenv(
@@ -82,6 +89,7 @@ def hitung_ulang_skor(conn: psycopg.Connection, segment_id: int) -> None:
 # Kondisi yang boleh ditandai pelapor (label manual, diverifikasi relawan nanti).
 KONDISI_PELAPOR = {"motor_parkir", "pkl", "lubang_rusak", "lebar_sempit", "sampah", "konstruksi", "guiding_block",
                    "curb_ramp", "curb_tinggi", "curb_ramp_tidak_ada", "trotoar_terputus", "penghalang_permanen"}
+CONF_TERVERIFIKASI = 1.0
 CONF_VERIFIKASI = 0.5  # deteksi AI di bawah ini masuk antrean verifikasi relawan (F-07)
 CONF_PELAPOR = 0.6  # label pelapor dibobot lebih rendah daripada temuan terverifikasi
 LABEL = NAMA_KELAS  # nama tampilan kelas, satu sumber di pipeline/scoring.py
@@ -157,22 +165,39 @@ def simpan_hasil(
             (image_id, segment_id, t["kelas"], t["bbox"], t["confidence"], t["keparahan"], lebar_m,
              t.get("terverifikasi", False), t.get("sumber", "relawan" if t.get("terverifikasi") else "ai"), lon, lat),
         )
-    skor = skor_laporan(temuan) if bisa_dinilai else None
+    tulis_penilaian(conn, report_id, segment_id, temuan, lebar_m, estimasi, ringkasan_ai, bisa_dinilai)
+    return segment_id
+
+
+def tulis_penilaian(
+    conn: psycopg.Connection,
+    report_id: str,
+    segment_id: int | None,
+    temuan: list[dict],
+    lebar_m: float | None,
+    estimasi: bool,
+    ringkasan_ai: str | None = None,
+    bisa_dinilai: bool = True,
+    status: str | None = None,
+) -> None:
+    """Skor, penilaian, rincian, ringkasan, status laporan; lalu skor ruas & poin pelapor dihitung ulang."""
+    t_obj = [Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan]
+    skor = skor_semua_profil(t_obj) if bisa_dinilai else None
     if bisa_dinilai:
         teks = ringkasan_ai or ringkasan(temuan, lebar_m or 0, estimasi)
-        kat, alasan = penilaian([Temuan(t["kelas"], t["keparahan"], t["confidence"]) for t in temuan], skor)
+        kat, alasan = penilaian(t_obj, skor)
     else:
         teks = "Menunggu penilaian: model deteksi belum aktif dan pelapor tidak menandai kondisi trotoar."
         kat, alasan = None, None
-    status = status_akhir(temuan, bisa_dinilai)
     (user_id,) = conn.execute(
         "UPDATE reports r SET status = %(st)s, segment_id = %(seg)s, "
         "road_name = COALESCE(r.road_name, (SELECT nama FROM segments WHERE id = %(seg)s)), "
         "skor_profil = %(sp)s, accessibility_score = %(skor)s, ai_summary = %(sum)s, "
-        "penilaian = %(kat)s, alasan = %(alasan)s, lebar_bebas_m = %(lebar)s, lebar_estimasi = %(est)s "
-        "WHERE id = %(id)s RETURNING user_id",
+        "penilaian = %(kat)s, alasan = %(alasan)s, lebar_bebas_m = %(lebar)s, lebar_estimasi = %(est)s, "
+        "rincian_skor = %(rinci)s WHERE id = %(id)s RETURNING user_id",
         {"seg": segment_id, "id": report_id, "sum": teks, "sp": Jsonb(skor) if skor else None,
-         "st": status, "kat": kat, "alasan": alasan, "lebar": lebar_m, "est": estimasi,
+         "st": status or status_akhir(temuan, bisa_dinilai), "kat": kat, "alasan": alasan,
+         "lebar": lebar_m, "est": estimasi, "rinci": Jsonb(rincian(t_obj)) if skor else None,
          # skor utama = profil yang paling dirugikan, agar trotoar sulit bagi disabilitas tidak tampil hijau
          "skor": min(skor.values()) if skor else None},
     ).fetchone()
@@ -180,7 +205,53 @@ def simpan_hasil(
         hitung_ulang_skor(conn, segment_id)
     if user_id:
         conn.execute("SELECT hitung_poin_pengguna(%s)", (user_id,))
-    return segment_id
+
+
+@app.task(name="verifikasi_laporan")
+def verifikasi_laporan(report_id: str, keputusan: str, kondisi: list[str] | None = None) -> dict:
+    """Keputusan relawan: 'tolak' menyembunyikan laporan; 'setuju' mengesahkan temuan (kondisi
+    pengganti tanda pelapor bila diberikan) lalu menilai ulang dengan confidence penuh → Selesai."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        image_id, seg, lon, lat, lebar, est = conn.execute(
+            "SELECT i.id, r.segment_id, ST_X(r.geom), ST_Y(r.geom), r.lebar_bebas_m, coalesce(r.lebar_estimasi, true) "
+            "FROM reports r JOIN images i ON i.report_id = r.id WHERE r.id = %s",
+            (report_id,),
+        ).fetchone()
+        if keputusan == "tolak":
+            (uid,) = conn.execute(
+                "UPDATE reports SET status = 'ditolak' WHERE id = %s RETURNING user_id", (report_id,)
+            ).fetchone()
+            if seg:
+                hitung_ulang_skor(conn, seg)
+            if uid:
+                conn.execute("SELECT hitung_poin_pengguna(%s)", (uid,))
+            return {"report_id": report_id, "status": "ditolak"}
+        if kondisi is not None:
+            conn.execute("DELETE FROM findings WHERE image_id = %s AND sumber = 'pelapor'", (image_id,))
+            for k in dict.fromkeys(kondisi):
+                if k in KONDISI_PELAPOR:
+                    conn.execute(
+                        "INSERT INTO findings (image_id, segment_id, kelas, bbox, confidence, keparahan, "
+                        "terverifikasi, sumber, geom) VALUES (%s, %s, %s, '{0,0,0,0}', 1.0, 2, true, 'relawan', "
+                        "ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+                        (image_id, seg, k, lon, lat),
+                    )
+        # temuan yang disahkan relawan dihitung dengan confidence penuh
+        conn.execute(
+            "UPDATE findings SET terverifikasi = true, confidence = greatest(confidence, %s) WHERE image_id = %s",
+            (CONF_TERVERIFIKASI, image_id),
+        )
+        temuan = [
+            {"kelas": k, "keparahan": s_, "confidence": c, "terverifikasi": True}
+            for k, s_, c in conn.execute(
+                "SELECT kelas, keparahan, confidence FROM findings WHERE image_id = %s", (image_id,)
+            )
+        ]
+        tulis_penilaian(conn, report_id, seg, temuan, lebar, est, status="done")
+        row = conn.execute(
+            "SELECT accessibility_score, penilaian FROM reports WHERE id = %s", (report_id,)
+        ).fetchone()
+    return {"report_id": report_id, "status": "done", "accessibility_score": row[0], "penilaian": row[1]}
 
 
 def _status(report_id: str, status: str) -> None:

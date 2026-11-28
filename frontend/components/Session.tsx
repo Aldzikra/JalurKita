@@ -1,20 +1,23 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { getJson, type Pengguna } from "@/lib/api";
+import { SESI_HABIS, apiFetch, getJson, pesanGalat, refreshToken, setAccessToken, type Pengguna } from "@/lib/api";
 
-// Hanya id yang disimpan di browser; profil, poin, dan lencana selalu dibaca dari DB.
-// ponytail: masuk tanpa kata sandi (cari email) sampai auth JWT di T12
-const STORAGE_KEY = "jalurkita-sesi-v1";
+// Identitas sepenuhnya dari JWT: saat dibuka, sesi dipulihkan lewat cookie refresh httpOnly.
+// Tidak ada id pengguna yang disimpan atau dikirim dari browser.
+
+export type DataDaftar = { email: string; password: string; full_name: string };
 
 type SessionValue = {
   user: Pengguna | null;
   hydrated: boolean;
-  login: (email: string) => Promise<void>;
-  logout: () => void;
+  /** true bila sesi baru saja berakhir (token kedaluwarsa & refresh gagal) */
+  sesiHabis: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (data: DataDaftar) => Promise<void>;
+  logout: () => Promise<void>;
+  logoutSemua: () => Promise<void>;
   refresh: () => Promise<void>;
-  setShowName: (value: boolean) => Promise<void>;
-  /** Simpan sebagian profil; melempar Error berisi pesan backend (mis. username dipakai). */
   simpan: (patch: Partial<Pengguna>) => Promise<void>;
   unggahAvatar: (file: File) => Promise<void>;
 };
@@ -24,80 +27,83 @@ const SessionContext = createContext<SessionValue | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Pengguna | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [sesiHabis, setSesiHabis] = useState(false);
 
-  const muat = useCallback(async (id: string) => {
-    try {
-      setUser(await getJson<Pengguna>(`/users/${id}`));
-    } catch {
-      // id lama tidak ada lagi di DB (mis. DB di-reset): keluar
-      window.localStorage.removeItem(STORAGE_KEY);
-      setUser(null);
-    }
-  }, []);
+  const muatSaya = useCallback(async () => setUser(await getJson<Pengguna>("/me")), []);
 
   useEffect(() => {
-    const id = window.localStorage.getItem(STORAGE_KEY);
-    (id ? muat(id) : Promise.resolve()).finally(() => setHydrated(true));
-  }, [muat]);
+    refreshToken()
+      .then((t) => (t ? muatSaya() : undefined))
+      .catch(() => setUser(null))
+      .finally(() => setHydrated(true));
+    const habis = () => {
+      setAccessToken(null);
+      setUser(null);
+      setSesiHabis(true);
+    };
+    window.addEventListener(SESI_HABIS, habis);
+    return () => window.removeEventListener(SESI_HABIS, habis);
+  }, [muatSaya]);
+
+  const masukDengan = useCallback(
+    async (path: string, body: unknown) => {
+      const res = await apiFetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(await pesanGalat(res));
+      setAccessToken((await res.json()).access_token);
+      setSesiHabis(false);
+      await muatSaya();
+    },
+    [muatSaya],
+  );
 
   const login = useCallback(
-    async (email: string) => {
-      const { id } = await getJson<{ id: string }>(`/users/lookup?email=${encodeURIComponent(email)}`);
-      window.localStorage.setItem(STORAGE_KEY, id);
-      await muat(id);
-    },
-    [muat],
+    (email: string, password: string) => masukDengan("/auth/login", { email, password }),
+    [masukDengan],
   );
+  const register = useCallback((data: DataDaftar) => masukDengan("/auth/register", data), [masukDengan]);
 
-  const logout = useCallback(() => {
-    window.localStorage.removeItem(STORAGE_KEY);
+  const keluar = useCallback(async (path: string) => {
+    await apiFetch(path, { method: "POST" }).catch(() => undefined);
+    setAccessToken(null);
     setUser(null);
   }, []);
+  const logout = useCallback(() => keluar("/auth/logout"), [keluar]);
+  const logoutSemua = useCallback(() => keluar("/auth/logout-all"), [keluar]);
 
   const refresh = useCallback(async () => {
-    if (user) await muat(user.id);
-  }, [user, muat]);
-
-  const setShowName = useCallback(
-    async (value: boolean) => {
-      if (!user) return;
-      await getJson(`/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ show_name: value }),
-      });
-      setUser({ ...user, show_name: value });
-    },
-    [user],
-  );
+    if (user) await muatSaya();
+  }, [user, muatSaya]);
 
   const simpan = useCallback(
     async (patch: Partial<Pengguna>) => {
-      if (!user) return;
-      await getJson(`/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      await muat(user.id);
+      setUser(
+        await getJson<Pengguna>("/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        }),
+      );
     },
-    [user, muat],
+    [],
   );
 
   const unggahAvatar = useCallback(
     async (file: File) => {
-      if (!user) return;
       const form = new FormData();
       form.append("foto", file);
-      await getJson(`/users/${user.id}/avatar`, { method: "POST", body: form });
-      await muat(user.id);
+      await getJson("/me/avatar", { method: "POST", body: form });
+      await muatSaya();
     },
-    [user, muat],
+    [muatSaya],
   );
 
   const value = useMemo(
-    () => ({ user, hydrated, login, logout, refresh, setShowName, simpan, unggahAvatar }),
-    [user, hydrated, login, logout, refresh, setShowName, simpan, unggahAvatar],
+    () => ({ user, hydrated, sesiHabis, login, register, logout, logoutSemua, refresh, simpan, unggahAvatar }),
+    [user, hydrated, sesiHabis, login, register, logout, logoutSemua, refresh, simpan, unggahAvatar],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

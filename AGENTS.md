@@ -12,7 +12,7 @@ Target: hackathon dan GEMASTIK 2027 (Kota Cerdas). Prioritas sekarang = **MVP en
 
 | Path | Isi | Status |
 | --- | --- | --- |
-| `backend/app/main.py` | FastAPI gateway: `/health`, `POST /v1/reports`, `GET /v1/jobs/{id}`, `GET /v1/findings`, `GET /v1/segments`, `GET /v1/segments/{id}/score`, `GET/DELETE /v1/reports/{id}`, `GET /v1/reports`, `GET /v1/reports/{id}/foto`, `GET /v1/stats`, `/v1/users/*` (profil, avatar, peringkat) | Foto mentah ke MinIO privat, baris ke PostGIS (T01, T02, T10) |
+| `backend/app/main.py`, `backend/app/auth.py` | FastAPI: laporan, peta, statistik, `/v1/me`, verifikasi, admin; `auth.py` = JWT, sesi, RBAC, rate limit login | Identitas hanya dari JWT; lihat OpenAPI di `/docs` |
 | `worker/tasks.py` | Celery task `proses_laporan`: unduh → anonimisasi → simpan `anon/` → hapus mentah → map-matching → findings → skor | Selesai (T02, T07, T08) |
 | `worker/pipeline/cv.py` | Anonimisasi, segmentasi, deteksi, skala, lebar bebas (ONNX dari `MODEL_DIR`) | Kode selesai (T03–T06); tanpa model: blur penuh, segmentasi placeholder, deteksi kosong |
 | `worker/pipeline/scoring.py` | Rumus skor + bobot per profil | Selesai, ada tes |
@@ -52,6 +52,8 @@ cd ml && python scripts/train.py --epochs 100 # latih model
 ```
 
 ## Aturan wajib
+
+- **Identitas hanya dari JWT.** Jangan pernah menerima `user_id`/`reporter_id` dari klien; pakai dependency `wajib_login`, `pengguna_opsional`, atau `butuh_peran` di `app/auth.py`.
 
 - **Privasi dulu.** Gambar tidak boleh disimpan atau dikirim ke mana pun sebelum `anonimisasi()`. Jangan pernah menyimpan gambar asli. Jangan commit foto mentah ke git.
 - **Gateway tidak menjalankan model.** Semua inferensi lewat Celery.

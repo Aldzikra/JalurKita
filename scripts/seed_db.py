@@ -35,6 +35,9 @@ sys.path.insert(0, str(ROOT / "worker"))
 os.environ.setdefault("MODEL_DIR", str(ROOT / "ml" / "models"))
 
 import tasks  # noqa: E402
+from argon2 import PasswordHasher  # noqa: E402
+
+hash_password = PasswordHasher().hash  # Argon2id, sama dengan backend
 from pipeline import cv  # noqa: E402
 
 DB_URL = os.getenv("DATABASE_URL", "postgresql://jalurkita:jalurkita@localhost:5432/jalurkita")
@@ -45,13 +48,16 @@ UA = {"User-Agent": "jalurkita-seed/0.1 (sidewalk accessibility research; python
 JARAK_TEMPEL_M = 150  # titik perkiraan ditempelkan ke ruas trotoar terdekat dalam radius ini
 
 PENGGUNA = [
-    # (id tetap agar seed idempoten, nama, email, file avatar)
-    ("a1000000-0000-4000-8000-000000000001", "Aldzikra Rahmadirizky", "aldzikra@jalurkita.test", "aldzikra-rahmadirizky"),
-    ("a1000000-0000-4000-8000-000000000002", "Budi Santoso", "budi@jalurkita.test", "budi-santoso"),
-    ("a1000000-0000-4000-8000-000000000003", "Siti Nurhaliza", "siti@jalurkita.test", "siti-nurhaliza"),
-    ("a1000000-0000-4000-8000-000000000004", "Raka Pratama", "raka@jalurkita.test", "raka-pratama"),
-    ("a1000000-0000-4000-8000-000000000005", "Nabila Putri", "nabila@jalurkita.test", "nabila-putri"),
+    # (id tetap agar seed idempoten, nama, email, file avatar, peran)
+    ("a1000000-0000-4000-8000-000000000001", "Aldzikra Rahmadirizky", "aldzikra@jalurkita.test", "aldzikra-rahmadirizky",
+     "super_admin"),
+    ("a1000000-0000-4000-8000-000000000002", "Budi Santoso", "budi@jalurkita.test", "budi-santoso", "volunteer"),
+    ("a1000000-0000-4000-8000-000000000003", "Siti Nurhaliza", "siti@jalurkita.test", "siti-nurhaliza", "citizen"),
+    ("a1000000-0000-4000-8000-000000000004", "Raka Pratama", "raka@jalurkita.test", "raka-pratama", "citizen"),
+    ("a1000000-0000-4000-8000-000000000005", "Nabila Putri", "nabila@jalurkita.test", "nabila-putri", "citizen"),
 ]
+# Kata sandi akun demo (Argon2id di DB). Hanya untuk pengembangan/demo: set SEED_PASSWORD sendiri.
+SEED_PASSWORD = os.getenv("SEED_PASSWORD", "demo-jalurkita-2026")
 
 
 def cek_postgis(conn: psycopg.Connection) -> None:
@@ -69,10 +75,12 @@ def seed_dasar(conn: psycopg.Connection) -> None:
         "ON CONFLICT (id) DO NOTHING",
         (TENANT_ID,),
     )
-    for role, email in (("relawan", "relawan@jalurkita.id"), ("admin", "admin@jalurkita.id")):
+    for role, email in (("volunteer", "relawan@jalurkita.id"), ("admin", "admin@jalurkita.id")):
         conn.execute(
-            "INSERT INTO users (tenant_id, role, email) VALUES (%s, %s, %s) ON CONFLICT (email) DO NOTHING",
-            (TENANT_ID, role, email),
+            "INSERT INTO users (tenant_id, role, email, password_hash) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, "
+            "password_hash = COALESCE(users.password_hash, EXCLUDED.password_hash)",
+            (TENANT_ID, role, email, hash_password(SEED_PASSWORD)),
         )
     conn.execute(
         "INSERT INTO api_keys (id, tenant_id, key_hash, aktif) VALUES (%s, %s, %s, true) ON CONFLICT (id) DO NOTHING",
@@ -82,12 +90,15 @@ def seed_dasar(conn: psycopg.Connection) -> None:
 
 def seed_pengguna(conn: psycopg.Connection) -> None:
     # total_reports / total_points / badge dihitung dari laporan (simpan_hasil), bukan diisi manual
-    for uid, nama, email, avatar in PENGGUNA:
+    # kata sandi hanya diisi bila belum ada (tidak menimpa kata sandi yang sudah diganti)
+    for uid, nama, email, avatar, peran in PENGGUNA:
         conn.execute(
-            "INSERT INTO users (id, tenant_id, role, email, full_name, avatar_url, created_at) "
-            "VALUES (%s, %s, 'warga', %s, %s, %s, now() - interval '30 days') "
-            "ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, avatar_url = EXCLUDED.avatar_url",
-            (uid, TENANT_ID, email, nama, f"/avatars/{avatar}.svg"),
+            "INSERT INTO users (id, tenant_id, role, email, full_name, avatar_url, password_hash, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, now() - interval '30 days') "
+            "ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, role = EXCLUDED.role, "
+            "avatar_url = COALESCE(users.avatar_url, EXCLUDED.avatar_url), "
+            "password_hash = COALESCE(users.password_hash, EXCLUDED.password_hash)",
+            (uid, TENANT_ID, peran, email, nama, f"/avatars/{avatar}.svg", hash_password(SEED_PASSWORD)),
         )
 
 
@@ -173,6 +184,9 @@ def main() -> None:
             "SELECT count(*) FROM reports WHERE sumber = 'streetview' AND segment_id IS NULL"
         ).fetchone()[0]
     print(f"Seed selesai: {len(PENGGUNA)} pengguna, {baru} laporan baru ({len(daftar)} di manifest).")
+    print(f"Akun demo (kata sandi: {'$SEED_PASSWORD' if os.getenv('SEED_PASSWORD') else SEED_PASSWORD}):")
+    for _, nama, email, _, peran in PENGGUNA:
+        print(f"  {email:28} {peran:12} {nama}")
     if tanpa_ruas:
         print(f"  {tanpa_ruas} laporan tidak cocok ke ruas (> 15 m); impor ruas OSM Bandung agar tampil di peta.")
 

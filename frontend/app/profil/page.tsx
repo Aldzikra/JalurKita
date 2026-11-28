@@ -9,6 +9,7 @@ import { Avatar } from "@/components/Reporter";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { StatusChip } from "@/components/Status";
 import { useSession } from "@/components/Session";
+import { WajibMasuk } from "@/components/WajibMasuk";
 import { fotoUrl, namaRuas, useApi, waktuRelatif, type Laporan, type StatusLaporan } from "@/lib/api";
 import { formatNumber, levelProgress, nextLevelFor } from "@/lib/format";
 import { PENCAPAIAN } from "@/lib/pencapaian";
@@ -18,6 +19,7 @@ const FILTER: { id: "semua" | StatusLaporan; label: string }[] = [
   { id: "processing", label: "Diproses" },
   { id: "verifikasi", label: "Menunggu verifikasi" },
   { id: "done", label: "Selesai" },
+  { id: "ditolak", label: "Ditolak" },
 ];
 
 function Switch({ label, ket, checked, onChange }: { label: string; ket: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -33,18 +35,22 @@ function Switch({ label, ket, checked, onChange }: { label: string; ket: string;
 }
 
 export default function ProfilPage() {
+  return (
+    <WajibMasuk>
+      <Profil />
+    </WajibMasuk>
+  );
+}
+
+function Profil() {
   const router = useRouter();
-  const { user, hydrated, simpan, unggahAvatar, logout } = useSession();
+  const { user, simpan, unggahAvatar, logout } = useSession();
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ full_name: "", username: "", bio: "" });
   const [pesan, setPesan] = useState<{ teks: string; galat?: boolean } | null>(null);
   const [filter, setFilter] = useState<(typeof FILTER)[number]["id"]>("semua");
   const fotoRef = useRef<HTMLInputElement>(null);
-  const { data: laporan } = useApi<Laporan[]>(user ? `/reports?limit=500&user_id=${user.id}` : "/reports?limit=1", 20_000);
-
-  useEffect(() => {
-    if (hydrated && !user) router.replace("/masuk");
-  }, [hydrated, user, router]);
+  const { data: laporan } = useApi<Laporan[]>("/me/reports?limit=500", 20_000);
 
   useEffect(() => {
     if (user) setForm({ full_name: user.full_name ?? "", username: user.username ?? "", bio: user.bio ?? "" });
@@ -155,7 +161,7 @@ export default function ProfilPage() {
                 <button type="button" className="btn btn-tonal btn-sm" onClick={() => setEdit(true)}>
                   <Icon nama="edit" size={18} /> Edit profil
                 </button>
-                <button type="button" className="btn btn-text btn-sm" onClick={() => { logout(); router.push("/"); }}>
+                <button type="button" className="btn btn-text btn-sm" onClick={async () => { await logout(); router.push("/"); }}>
                   Keluar
                 </button>
               </div>
@@ -192,6 +198,41 @@ export default function ProfilPage() {
             onChange={(v) => ubah({ notif_mingguan: v }, "Pengaturan notifikasi disimpan")}
           />
           <p className="photo-meta">Preferensi tersimpan; pengiriman notifikasi aktif setelah akun terverifikasi.</p>
+
+          <h2 className="card-title card-title-gap">Akun & keamanan</h2>
+          <div className="link-list">
+            <span className="link-row">
+              <span>
+                <strong>Email</strong>
+                <small>{user.email}</small>
+              </span>
+            </span>
+            <Link href="/sesi" className="link-row">
+              <span>
+                <strong>Sesi & perangkat</strong>
+                <small>Lihat perangkat yang masuk, keluar dari semua perangkat</small>
+              </span>
+              <span aria-hidden="true">›</span>
+            </Link>
+            {user.role && ["volunteer", "admin", "super_admin"].includes(user.role) && (
+              <Link href="/verifikasi" className="link-row">
+                <span>
+                  <strong>Antrean verifikasi</strong>
+                  <small>Tinjau laporan yang menunggu verifikasi relawan</small>
+                </span>
+                <span aria-hidden="true">›</span>
+              </Link>
+            )}
+            {user.role && ["admin", "super_admin"].includes(user.role) && (
+              <Link href="/admin" className="link-row">
+                <span>
+                  <strong>Admin</strong>
+                  <small>Audit log dan peran pengguna</small>
+                </span>
+                <span aria-hidden="true">›</span>
+              </Link>
+            )}
+          </div>
         </Reveal>
       </div>
 

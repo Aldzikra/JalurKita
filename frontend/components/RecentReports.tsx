@@ -8,11 +8,9 @@ import { StatusChip } from "@/components/Status";
 import { KELAS_LABEL, fotoUrl, namaRuas, useApi, waktuRelatif, type Laporan } from "@/lib/api";
 
 
-export function RecentReports({ userId, judul = "Laporan terbaru" }: { userId?: string; judul?: string }) {
-  const { data, error, loading } = useApi<Laporan[]>(
-    `/reports?limit=8${userId ? `&user_id=${userId}` : ""}`,
-    15_000,
-  );
+export function RecentReports({ milikSaya = false, judul = "Laporan terbaru" }: { milikSaya?: boolean; judul?: string }) {
+  // riwayat sendiri lewat /me/reports (identitas dari JWT), bukan ?user_id dari browser
+  const { data, error, loading } = useApi<Laporan[]>(milikSaya ? "/me/reports?limit=8" : "/reports?limit=8", 15_000);
 
   return (
     <>

@@ -138,7 +138,7 @@ function UserHome({ user }: { user: Pengguna }) {
         ))}
       </div>
 
-      <RecentReports userId={user.id} judul="Laporan terbaru saya" />
+      <RecentReports milikSaya judul="Laporan terbaru saya" />
       <Highlights />
       <RecentReports />
     </>

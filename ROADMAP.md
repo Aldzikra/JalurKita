@@ -48,8 +48,8 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 
 | ID | Pekerjaan | Status | Catatan |
 | --- | --- | --- | --- |
-| R4.1 | Auth, API key, rate limit (T12) | ⬜ | |
-| R4.2 | Verifikasi relawan + tiket (T13–T14) | ⬜ | |
+| R4.1 | Auth, API key, rate limit (T12) | 🟨 | 2026-11-28: JWT + RBAC + sesi + audit + rate limit login selesai; API key pihak ketiga belum |
+| R4.2 | Verifikasi relawan + tiket (T13–T14) | 🟨 | 2026-11-28: antrean & keputusan relawan (T13) selesai; tiket (T14) belum |
 | R4.3 | Routing aksesibel (T15) | ⬜ | |
 | R4.4 | Aplikasi warga Flutter (T17) | ⬜ | |
 | R4.5 | Proposal + metrik validasi | ⬜ | Cek panduan GEMASTIK 2027 |
@@ -66,3 +66,4 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | 2026-11-27 | Frontend memakai data API (beranda, sorotan, statistik, unggah nyata); highlight "Laporan terbaru"; motion + carousel mobile. Backend: `GET /v1/stats`, `/v1/reports`, `/v1/reports/{id}/foto`; migrasi 001 (`segments.nama`, `reports.segment_id`). Skrip dataset Mapillary untuk Buahbatu. Pengguna/poin/peringkat masih demo sampai T12 |
 | 2026-11-28 | Review fase 2: skoring direvisi (skor per foto, ruas = rata-rata 5 laporan, profil `umum`, bobot konstruksi/sampah, laporan tanpa model/label = menunggu penilaian; migrasi 003, `make rescore`); halaman detail `/laporan/[id]`; hapus laporan oleh pemilik; input nama jalan + tanda kondisi oleh pelapor; peta menampilkan titik laporan, default pejalan kaki umum; perbaikan bug polling unggah (StrictMode) |
 | 2026-11-28 | Review fase 3: cegah duplikat (15 m / 30 menit → konfirmasi), status 4 tahap (`verifikasi`), penilaian Aman / Perlu Perhatian / Sulit Diakses / Tidak Layak + alasan dan kondisi sulit diakses baru, halaman hasil analisis (foto + bbox, skor, stepper), halaman profil (foto, username, bio, privasi, notifikasi, statistik, pencapaian, riwayat), lapisan desain MD3 + navigation bar mobile; migrasi 004 |
+| 2026-11-28 | Review fase 3b: JWT auth (register/login/refresh rotasi/logout/logout-all, Argon2id, sesi per perangkat, RBAC 4 peran, middleware, `/v1/me`, audit log, rate limit & brute force login, security headers, CORS), identitas tidak lagi dari browser; duplikat dengan perceptual hash (`make dedup` untuk data lama); verifikasi relawan + status `ditolak`; detail penilaian skor; halaman masuk/daftar/lupa & reset (placeholder)/sesi/verifikasi/admin; migrasi 005 |

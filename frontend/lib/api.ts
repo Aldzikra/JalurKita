@@ -8,7 +8,7 @@ import type { Tingkat } from "@/lib/format";
 export const API = "/api/v1";
 
 export type Kategori = Tingkat;
-export type StatusLaporan = "queued" | "processing" | "verifikasi" | "done";
+export type StatusLaporan = "queued" | "processing" | "verifikasi" | "done" | "ditolak";
 
 export type Statistik = {
   total: number;
@@ -65,11 +65,22 @@ export type DetailLaporan = Laporan & {
     bbox: [number, number, number, number];
   }[];
   skor_ruas: { profil: Profil; skor: number; kategori: Kategori }[];
+  rincian_skor: {
+    skala: number;
+    temuan: { kelas: string; keparahan: number; confidence: number; penalti: Record<Profil, number> }[];
+    dibatasi_sulit: Profil[];
+  } | null;
   bisa_hapus: boolean;
+  bisa_verifikasi: boolean;
+  milik_saya: boolean;
 };
+
+export type Peran = "citizen" | "volunteer" | "admin" | "super_admin" | "petugas";
 
 export type Pengguna = {
   id: string;
+  email?: string;
+  role?: Peran;
   full_name: string | null;
   avatar_url: string | null;
   total_reports: number;
@@ -118,7 +129,7 @@ export const KELAS_LABEL: Record<string, string> = {
   guiding_block: "Guiding block",
   lebar_sempit: "Lebar bebas sempit",
   curb_ramp: "Ramp kursi roda",
-  curb_tinggi: "Trotoar terlalu tinggi tanpa ramp",
+  curb_tinggi: "Trotoar terlalu tinggi / elevasi ekstrem",
   curb_ramp_tidak_ada: "Tidak ada akses kursi roda",
   trotoar_terputus: "Jalur / guiding block terputus",
   penghalang_permanen: "Penghalang permanen",
@@ -129,17 +140,59 @@ export const KELAS_LABEL: Record<string, string> = {
 export const fotoUrl = (reportId: string) => `${API}/reports/${reportId}/foto`;
 
 export const namaRuas = (r: { nama: string | null; segment_id: number | null }) =>
-  r.nama ?? (r.segment_id ? `Ruas #${r.segment_id}` : "Di luar ruas terpetakan");
+  r.nama ?? (r.segment_id ? `Ruas #${r.segment_id}` : "Lokasi tanpa nama jalan");
+
+// ---------- autentikasi ----------
+// Access token (15 menit) hanya di memori, tidak pernah di localStorage. Refresh token ada di
+// cookie httpOnly yang tidak bisa dibaca JavaScript; dipakai otomatis oleh /auth/refresh.
+let accessToken: string | null = null;
+let refreshBerjalan: Promise<string | null> | null = null;
+export const SESI_HABIS = "jk:sesi-habis";
+
+export function setAccessToken(t: string | null) {
+  accessToken = t;
+}
+
+/** Minta access token baru dari cookie refresh. Panggilan bersamaan berbagi satu permintaan. */
+export function refreshToken(): Promise<string | null> {
+  refreshBerjalan ??= fetch(`${API}/auth/refresh`, { method: "POST", credentials: "same-origin" })
+    .then(async (r) => (r.ok ? ((await r.json()).access_token as string) : null))
+    .catch(() => null)
+    .then((t) => {
+      accessToken = t;
+      refreshBerjalan = null;
+      return t;
+    });
+  return refreshBerjalan;
+}
+
+/** fetch ke API dengan Authorization; 401 → refresh sekali lalu ulangi, gagal → event sesi habis. */
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const kirim = () =>
+    fetch(`${API}${path}`, {
+      ...init,
+      credentials: "same-origin",
+      headers: { ...(init.headers ?? {}), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+    });
+  let res = await kirim();
+  if (res.status === 401 && accessToken && !path.startsWith("/auth/")) {
+    if (await refreshToken()) res = await kirim();
+    else window.dispatchEvent(new Event(SESI_HABIS));
+  }
+  return res;
+}
+
+export async function pesanGalat(res: Response): Promise<string> {
+  const body = await res.json().catch(() => null);
+  const d = body?.detail;
+  // 422 FastAPI: detail berupa daftar galat validasi
+  return Array.isArray(d) ? "Isian belum sesuai format" : (d ?? `Permintaan gagal (${res.status})`);
+}
 
 export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}${path}`, init);
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    const d = body?.detail;
-    // 422 FastAPI: detail berupa daftar galat validasi
-    throw new Error(Array.isArray(d) ? "Isian belum sesuai format" : (d ?? `Permintaan gagal (${res.status})`));
-  }
-  return res.json();
+  const res = await apiFetch(path, init);
+  if (!res.ok) throw new Error(await pesanGalat(res));
+  return res.status === 204 ? (undefined as T) : res.json();
 }
 
 /** Ambil data saat mount; `ulangMs` untuk muat ulang berkala (data live). */
@@ -157,7 +210,11 @@ export function useApi<T>(path: string, ulangMs?: number) {
             setError(null);
           }
         })
-        .catch(() => aktif && setError("Tidak bisa terhubung ke server JalurKita."));
+        .catch(
+          (e) =>
+            aktif &&
+            setError(e instanceof TypeError ? "Tidak bisa terhubung ke server JalurKita." : (e as Error).message),
+        );
     muat();
     const t = ulangMs ? setInterval(muat, ulangMs) : undefined;
     return () => {

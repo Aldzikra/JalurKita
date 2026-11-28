@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from "react";
 import { Dialog } from "@/components/Dialog";
 import { useSession } from "@/components/Session";
-import { API, KELAS_LABEL } from "@/lib/api";
+import { KELAS_LABEL, apiFetch } from "@/lib/api";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 // sama dengan KONDISI_PELAPOR di backend; dikelompokkan agar mudah dipilih
@@ -82,11 +82,11 @@ export default function UploadPage() {
     form.append("foto", file);
     form.append("lat", String(lat));
     form.append("lon", String(lon));
-    if (user) form.append("user_id", user.id);
+    // identitas pelapor diambil server dari JWT (apiFetch), tidak pernah dikirim sebagai field
     if (namaJalan.trim()) form.append("road_name", namaJalan.trim());
     kondisi.forEach((k) => form.append("kondisi", k));
     try {
-      const res = await fetch(`${API}/reports`, { method: "POST", body: form });
+      const res = await apiFetch("/reports", { method: "POST", body: form });
       const body = await res.json().catch(() => ({}));
       if (res.status === 409 && body.duplikat) {
         setDuplikat({ pesan: body.detail, id: body.report_id });

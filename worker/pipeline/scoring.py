@@ -59,7 +59,7 @@ NAMA_KELAS = {
     "sampah": "tumpukan sampah",
     "konstruksi": "penghalang konstruksi",
     "curb_ramp": "ramp kursi roda",
-    "curb_tinggi": "trotoar terlalu tinggi tanpa ramp",
+    "curb_tinggi": "trotoar terlalu tinggi / elevasi ekstrem tanpa ramp",
     "curb_ramp_tidak_ada": "tidak ada akses kursi roda",
     "trotoar_terputus": "jalur / guiding block terputus",
     "penghalang_permanen": "penghalang permanen yang memaksa turun ke jalan",
@@ -136,3 +136,23 @@ def penilaian(temuan: list[Temuan], skor: dict[str, float]) -> tuple[str, str]:
         f"{KATEGORI[kat]}: {', '.join(sebab)}. "
         f"Paling berat bagi {NAMA_PROFIL[terburuk]} (skor {round(skor[terburuk])})."
     )
+
+
+def rincian(temuan: list[Temuan]) -> dict:
+    """Rincian penalti per temuan per profil + profil yang skornya dibatasi kondisi sulit diakses."""
+    return {
+        "skala": SKALA,
+        "temuan": [
+            {
+                "kelas": t.kelas,
+                "keparahan": t.keparahan,
+                "confidence": round(t.confidence, 2),
+                "penalti": {
+                    p: 0.0 if t.kelas in TANPA_PENALTI else round(BOBOT.get(t.kelas, {}).get(p, 0) * t.keparahan * t.confidence, 2)
+                    for p in PROFIL
+                },
+            }
+            for t in temuan
+        ],
+        "dibatasi_sulit": [p for p in PROFIL if any(menyulitkan(t, p) for t in temuan)],
+    }

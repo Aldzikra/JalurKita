@@ -13,6 +13,11 @@ const PATH: Record<string, string> = {
   medali: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14l-2 7 5.5-3 5.5 3-2-7",
   kunci: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
+  hp: "M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18h2",
+  laptop: "M5 5h14v10H5zM2 19h20",
+  perisaiCek: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
+  admin: "M4 6h16M4 12h16M4 18h10",
+  keluar: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h11",
 };
 
 export function Icon({ nama, size = 24 }: { nama: keyof typeof PATH; size?: number }) {

@@ -7,7 +7,8 @@ from typing import Literal
 
 import psycopg
 from celery import Celery
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -15,6 +16,9 @@ from psycopg import sql
 from minio.error import S3Error
 from minio import Minio
 from psycopg.rows import dict_row
+
+from app import auth
+from app.auth import ADMIN_KE_ATAS, PERAN, RELAWAN_KE_ATAS, Saya, audit, butuh_peran, pengguna_opsional, wajib_login
 
 S3_BUCKET = os.getenv("S3_BUCKET", "jalurkita-foto")
 DATABASE_URL = os.getenv(
@@ -51,7 +55,31 @@ def s3() -> Minio:
     return client
 
 
-app = FastAPI(title="JalurKita API", version="0.1.0")
+app = FastAPI(title="JalurKita API", version="0.2.0")
+app.include_router(auth.router)
+app.middleware("http")(auth.pasang_identitas)
+# Browser memanggil API lewat rewrite Next (same-origin); CORS hanya untuk origin yang didaftarkan.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+@app.middleware("http")
+async def header_keamanan(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    if auth.COOKIE_SECURE:
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resp
 
 
 @app.get("/health")
@@ -61,15 +89,16 @@ def health():
 
 @app.post("/v1/reports", status_code=202)
 def buat_laporan(
+    request: Request,
     foto: UploadFile = File(...),
     lat: float = Form(..., ge=-90, le=90),
     lon: float = Form(..., ge=-180, le=180),
     sumber: Literal["warga", "dashcam", "streetview"] = Form("warga"),
-    # ponytail: user_id dipercaya dari klien sampai auth JWT (T12); ganti dengan id dari token
-    user_id: uuid.UUID | None = Form(None),
     road_name: str | None = Form(None, max_length=120),
     # kondisi yang ditandai pelapor; dinilai dengan confidence rendah sampai diverifikasi
     kondisi: list[str] = Form([]),
+    # identitas pelapor HANYA dari JWT; tanpa token = laporan warga anonim
+    saya: Saya | None = Depends(pengguna_opsional),
 ):
     if set(kondisi) - KONDISI_PELAPOR:
         raise HTTPException(422, "Kondisi tidak dikenal")
@@ -79,16 +108,15 @@ def buat_laporan(
     data = foto.file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "Maksimal 10 MB")
+    user_id = saya.id if saya else None
+    hash_foto = phash(data)
     report_id = str(uuid.uuid4())
     # objek mentah hanya hidup sampai worker selesai anonimisasi lalu dihapus (T03)
     key = f"mentah/{report_id}"
     path = f"s3://{S3_BUCKET}/{key}"
     # ponytail: koneksi per request, ganti psycopg_pool bila throughput jadi masalah
-    # tenant_id NULL sampai auth ada (T12)
     with psycopg.connect(DATABASE_URL) as conn:
-        if user_id and not conn.execute("SELECT 1 FROM users WHERE id = %s", (user_id,)).fetchone():
-            raise HTTPException(422, "Pengguna tidak ditemukan")
-        if lama := laporan_serupa(conn, lon, lat):
+        if lama := laporan_serupa(conn, lon, lat, hash_foto):
             # duplikat: foto tidak disimpan sama sekali, cukup dicatat sebagai konfirmasi warga
             # laporan ulang milik sendiri tidak menambah validasi; dari warga lain dicatat sekali per orang
             conn.execute(
@@ -97,14 +125,16 @@ def buat_laporan(
                 "(SELECT user_id FROM reports WHERE id = %(r)s) ON CONFLICT DO NOTHING",
                 {"r": lama, "u": user_id},
             )
+            audit(conn, request, user_id, "laporan.duplikat", str(lama))
             return JSONResponse(
                 status_code=409, content={"detail": PESAN_DUPLIKAT, "duplikat": True, "report_id": str(lama)}
             )
         conn.execute(
-            "INSERT INTO reports (id, sumber, user_id, road_name, geom) "
-            "VALUES (%s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
-            (report_id, sumber, user_id, road_name, lon, lat),
+            "INSERT INTO reports (id, sumber, user_id, road_name, phash, geom) "
+            "VALUES (%s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
+            (report_id, sumber, user_id, road_name, hash_foto, lon, lat),
         )
+        audit(conn, request, user_id, "laporan.unggah", report_id)
         conn.execute(
             "INSERT INTO images (report_id, storage_path) VALUES (%s, %s)",
             (report_id, path),
@@ -123,15 +153,37 @@ def buat_laporan(
     return {"report_id": report_id, "job_id": job.id}
 
 
-def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float) -> uuid.UUID | None:
-    """Laporan yang belum gagal dalam radius & selang waktu duplikat, terbaru dulu."""
-    # ponytail: hanya lokasi + waktu; tambah perceptual hash foto bila banyak laporan sah berdekatan
+DUPLIKAT_HASH_MAKS = 6  # jarak Hamming dHash 64-bit; foto sama/serupa ≈ 0–6
+DUPLIKAT_HASH_RADIUS_M = 100
+DUPLIKAT_HASH_HARI = 7
+
+
+def phash(data: bytes) -> int | None:
+    """dHash 64-bit dari foto asli di memori (tidak bisa dibalik menjadi gambar)."""
+    try:
+        px = list(Image.open(io.BytesIO(data)).convert("L").resize((9, 8), Image.Resampling.LANCZOS).getdata())
+    except (UnidentifiedImageError, OSError):
+        return None
+    bit = 0
+    for y in range(8):
+        for x in range(8):
+            bit = (bit << 1) | (px[y * 9 + x + 1] > px[y * 9 + x])
+    return bit - (1 << 64) if bit >= 1 << 63 else bit  # BIGINT bertanda
+
+
+def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float, hash_foto: int | None = None) -> uuid.UUID | None:
+    """Duplikat bila (≤ 15 m & < 30 menit) atau (foto mirip menurut dHash & ≤ 100 m & < 7 hari)."""
     row = conn.execute(
-        "SELECT id FROM reports WHERE status <> 'failed' "
-        "AND created_at > now() - make_interval(mins => %(m)s) "
-        "AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography, %(r)s) "
-        "ORDER BY created_at DESC LIMIT 1",
-        {"m": DUPLIKAT_MENIT, "lon": lon, "lat": lat, "r": DUPLIKAT_RADIUS_M},
+        "WITH t AS (SELECT ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography g) "
+        "SELECT r.id FROM reports r, t WHERE r.status NOT IN ('failed', 'ditolak') AND ("
+        " (r.created_at > now() - make_interval(mins => %(m)s) AND ST_DWithin(r.geom::geography, t.g, %(r)s))"
+        " OR (%(h)s::bigint IS NOT NULL AND r.phash IS NOT NULL"
+        "     AND bit_count((r.phash # %(h)s::bigint)::bit(64)) <= %(hmax)s"
+        "     AND r.created_at > now() - make_interval(days => %(hari)s)"
+        "     AND ST_DWithin(r.geom::geography, t.g, %(hr)s))"
+        ") ORDER BY r.created_at DESC LIMIT 1",
+        {"m": DUPLIKAT_MENIT, "lon": lon, "lat": lat, "r": DUPLIKAT_RADIUS_M, "h": hash_foto,
+         "hmax": DUPLIKAT_HASH_MAKS, "hari": DUPLIKAT_HASH_HARI, "hr": DUPLIKAT_HASH_RADIUS_M},
     ).fetchone()
     return row[0] if row else None
 
@@ -274,24 +326,28 @@ LAPORAN_SQL = (
 )
 
 
-@app.get("/v1/reports")
-def laporan_terbaru(
-    limit: int = Query(12, ge=1, le=500), user_id: uuid.UUID | None = None, bbox: str | None = None
-):
-    """Laporan terbaru (gagal disembunyikan); `user_id` = riwayat satu pelapor, `bbox` = titik di peta."""
+def _daftar_laporan(limit: int, user_id: uuid.UUID | None = None, bbox: str | None = None) -> list[dict]:
+    """Publik: tanpa laporan gagal/ditolak. Riwayat sendiri (user_id): laporan ditolak tetap tampil."""
     x1, y1, x2, y2 = parse_bbox(bbox) if bbox else (None,) * 4
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         return conn.execute(
             LAPORAN_SQL + "WHERE r.status <> 'failed' AND (%(u)s::uuid IS NULL OR r.user_id = %(u)s) "
+            "AND (r.status <> 'ditolak' OR %(u)s::uuid IS NOT NULL) "
             "AND (%(x1)s::float IS NULL OR r.geom && ST_MakeEnvelope(%(x1)s, %(y1)s, %(x2)s, %(y2)s, 4326)) "
             "ORDER BY r.created_at DESC LIMIT %(n)s",
             {"u": user_id, "n": limit, "x1": x1, "y1": y1, "x2": x2, "y2": y2},
         ).fetchall()
 
 
+@app.get("/v1/reports")
+def laporan_terbaru(limit: int = Query(12, ge=1, le=500), bbox: str | None = None):
+    """Laporan terbaru publik (gagal disembunyikan); `bbox` = titik di peta. Riwayat sendiri: /v1/me/reports."""
+    return _daftar_laporan(limit, bbox=bbox)
+
+
 @app.get("/v1/reports/{report_id}")
-def detail_laporan(report_id: uuid.UUID, viewer: uuid.UUID | None = None):
-    """Satu laporan + temuan + skor ruas. `viewer` (id pengguna yang membuka) → `bisa_hapus`."""
+def detail_laporan(report_id: uuid.UUID, saya: Saya | None = Depends(pengguna_opsional)):
+    """Satu laporan + temuan + skor ruas; hak aksi dihitung dari JWT yang membuka."""
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         lap = conn.execute(LAPORAN_SQL + "WHERE r.id = %s", (report_id,)).fetchone()
         if not lap:
@@ -301,37 +357,44 @@ def detail_laporan(report_id: uuid.UUID, viewer: uuid.UUID | None = None):
             "JOIN images i ON i.id = f.image_id WHERE i.report_id = %s ORDER BY f.confidence DESC",
             (report_id,),
         ).fetchall()
+        lap["rincian_skor"] = conn.execute(
+            "SELECT rincian_skor FROM reports WHERE id = %s", (report_id,)
+        ).fetchone()["rincian_skor"]
         lap["skor_ruas"] = conn.execute(
             "SELECT profil, skor, kategori FROM segment_scores WHERE segment_id = %s ORDER BY profil",
             (lap["segment_id"],),
         ).fetchall()
-        lap["bisa_hapus"] = bool(
-            viewer
-            and conn.execute(
-                "SELECT 1 FROM reports WHERE id = %s AND user_id = %s", (report_id, viewer)
-            ).fetchone()
+        (pemilik,) = conn.execute("SELECT user_id FROM reports WHERE id = %s", (report_id,)).fetchone().values()
+        if lap["status"] == "ditolak" and not (saya and (pemilik == saya.id or saya.role in ADMIN_KE_ATAS)):
+            raise HTTPException(404, "Laporan tidak ditemukan")
+        lap["milik_saya"] = bool(saya and pemilik == saya.id)
+        lap["bisa_hapus"] = bool(saya and (pemilik == saya.id or saya.role in ADMIN_KE_ATAS))
+        # relawan tidak memverifikasi laporannya sendiri
+        lap["bisa_verifikasi"] = bool(
+            saya and saya.role in RELAWAN_KE_ATAS and lap["status"] == "verifikasi" and pemilik != saya.id
         )
     return lap
 
 
-# ponytail: kepemilikan dicek dari user_id yang dikirim klien sampai ada JWT (T12)
 @app.delete("/v1/reports/{report_id}", status_code=204)
-def hapus_laporan(report_id: uuid.UUID, user_id: uuid.UUID):
-    """Hapus laporan milik sendiri: foto di MinIO, temuan, lalu skor ruas & poin dihitung ulang."""
+def hapus_laporan(report_id: uuid.UUID, request: Request, saya: Saya = Depends(wajib_login)):
+    """Hapus laporan (pemilik, atau admin untuk moderasi): foto, temuan, lalu skor ruas & poin dihitung ulang."""
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute(
-            "SELECT r.segment_id, i.storage_path FROM reports r JOIN images i ON i.report_id = r.id "
-            "WHERE r.id = %s AND r.user_id = %s",
-            (report_id, user_id),
+            "SELECT r.segment_id, i.storage_path, r.user_id FROM reports r JOIN images i ON i.report_id = r.id "
+            "WHERE r.id = %s AND (r.user_id = %s OR %s)",
+            (report_id, saya.id, saya.role in ADMIN_KE_ATAS),
         ).fetchone()
         if not row:
             # sama untuk "tidak ada" dan "bukan milikmu" agar id laporan orang lain tidak bisa ditebak
             raise HTTPException(404, "Laporan tidak ditemukan atau bukan milikmu")
-        segment_id, path = row
+        segment_id, path, user_id = row
         conn.execute("DELETE FROM reports WHERE id = %s", (report_id,))  # images & findings ikut (CASCADE)
         if segment_id:
             conn.execute("SELECT hitung_skor_ruas(%s)", (segment_id,))
-        conn.execute("SELECT hitung_poin_pengguna(%s)", (user_id,))
+        if user_id:
+            conn.execute("SELECT hitung_poin_pengguna(%s)", (user_id,))
+        audit(conn, request, saya.id, "laporan.hapus", str(report_id), pemilik=str(user_id) if user_id else None)
         # foto dihapus terakhir: bila DB gagal, transaksi batal dan foto tetap ada
         bucket, key = path.removeprefix("s3://").split("/", 1)
         s3().remove_object(bucket, key)
@@ -430,21 +493,19 @@ def statistik(profil: Profil = "kursi_roda"):
 
 
 # ---------- pengguna ----------
-# ponytail: tanpa auth (T12) siapa pun bisa membaca profil publik & mengubah show_name;
-# batasi ke pemilik token saat JWT ada
-
+# Profil sendiri hanya lewat /v1/me (identitas dari JWT). /v1/users/{id} = versi publik.
 
 PENGGUNA_SQL = (
-    "SELECT id, full_name, username, bio, avatar_url, total_reports, total_points, badge, show_name, "
+    "SELECT id, full_name, username, bio, avatar_url, role, total_reports, total_points, badge, show_name, "
     "show_avatar, notif_status, notif_mingguan, created_at, "
     "rank() OVER (ORDER BY total_points DESC, total_reports DESC) AS peringkat "
-    "FROM users WHERE role IN ('warga', 'relawan') "
+    "FROM users WHERE full_name IS NOT NULL "
 )
-PRIVAT = ("notif_status", "notif_mingguan")
+PRIVAT = ("notif_status", "notif_mingguan", "role")
 
 
 def _publik(u: dict) -> dict:
-    """Versi yang boleh dilihat orang lain: hormati pilihan anonim, tanpa preferensi notifikasi."""
+    """Versi yang boleh dilihat orang lain: hormati pilihan anonim, tanpa preferensi & peran."""
     u = {k: v for k, v in u.items() if k not in PRIVAT}
     if not u["show_name"]:
         u.update(full_name=None, username=None, bio=None, avatar_url=None)
@@ -461,21 +522,14 @@ def papan_peringkat(limit: int = Query(20, ge=1, le=100)):
     return [{**_publik(u), "id": u["id"] if u["show_name"] else None} for u in rows]
 
 
-@app.get("/v1/users/lookup")
-def cari_pengguna(email: str):
-    """Masuk demo: cari id dari email. Diganti login JWT di T12."""
-    with psycopg.connect(DATABASE_URL) as conn:
-        row = conn.execute("SELECT id FROM users WHERE lower(email) = lower(%s)", (email.strip(),)).fetchone()
-    if not row:
-        raise HTTPException(404, "Email belum terdaftar")
-    return {"id": row[0]}
-
-
-@app.get("/v1/users/{user_id}")
-def profil_pengguna(user_id: uuid.UUID):
-    """Profil lengkap + statistik untuk halaman profil (pemiliknya sendiri, sampai ada JWT di T12)."""
+def _profil(user_id: uuid.UUID) -> dict:
+    """Profil lengkap + statistik (untuk pemiliknya sendiri)."""
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
-        u = conn.execute("SELECT * FROM (" + PENGGUNA_SQL + ") p WHERE id = %s", (user_id,)).fetchone()
+        u = conn.execute(
+            "SELECT p.*, u.email FROM (" + PENGGUNA_SQL.replace("WHERE full_name IS NOT NULL ", "") + ") p "
+            "JOIN users u ON u.id = p.id WHERE p.id = %s",
+            (user_id,),
+        ).fetchone()
         if not u:
             raise HTTPException(404, "Pengguna tidak ditemukan")
         u.update(conn.execute(
@@ -499,6 +553,11 @@ def profil_pengguna(user_id: uuid.UUID):
     return u
 
 
+@app.get("/v1/me")
+def saya_profil(saya: Saya = Depends(wajib_login)):
+    return _profil(saya.id)
+
+
 USERNAME = r"^[a-z0-9._]{3,20}$"
 
 
@@ -512,9 +571,8 @@ class UbahPengguna(BaseModel):
     notif_mingguan: bool | None = None
 
 
-# ponytail: tanpa auth (T12) siapa pun yang tahu id bisa mengubah profil; batasi ke pemilik token
-@app.patch("/v1/users/{user_id}")
-def ubah_pengguna(user_id: uuid.UUID, body: UbahPengguna):
+@app.patch("/v1/me")
+def ubah_profil(body: UbahPengguna, request: Request, saya: Saya = Depends(wajib_login)):
     ubah = body.model_dump(exclude_unset=True)
     if "bio" in ubah:
         ubah["bio"] = (ubah["bio"] or "").strip() or None
@@ -523,20 +581,18 @@ def ubah_pengguna(user_id: uuid.UUID, body: UbahPengguna):
     kolom = sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in ubah)
     try:
         with psycopg.connect(DATABASE_URL) as conn:
-            if not conn.execute(
-                sql.SQL("UPDATE users SET {} WHERE id = %(id)s RETURNING id").format(kolom), {**ubah, "id": user_id}
-            ).fetchone():
-                raise HTTPException(404, "Pengguna tidak ditemukan")
+            conn.execute(sql.SQL("UPDATE users SET {} WHERE id = %(id)s").format(kolom), {**ubah, "id": saya.id})
+            audit(conn, request, saya.id, "profil.ubah", kolom=sorted(ubah))
     except psycopg.errors.UniqueViolation:
         raise HTTPException(409, "Username sudah dipakai") from None
-    return {"id": user_id, **ubah}
+    return _profil(saya.id)
 
 
 MAX_AVATAR = 3 * 1024 * 1024
 
 
-@app.post("/v1/users/{user_id}/avatar")
-def unggah_avatar(user_id: uuid.UUID, foto: UploadFile = File(...)):
+@app.post("/v1/me/avatar")
+def unggah_avatar(request: Request, foto: UploadFile = File(...), saya: Saya = Depends(wajib_login)):
     """Foto profil: divalidasi & di-encode ulang (EXIF/GPS terbuang), dipotong persegi 256 px."""
     data = foto.file.read(MAX_AVATAR + 1)
     if len(data) > MAX_AVATAR:
@@ -548,13 +604,27 @@ def unggah_avatar(user_id: uuid.UUID, foto: UploadFile = File(...)):
     img = ImageOps.fit(img, (256, 256))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)
-    key = f"avatar/{user_id}.jpg"
+    url = f"/api/v1/users/{saya.id}/avatar?v={int(time.time())}"  # ?v memecah cache browser
     with psycopg.connect(DATABASE_URL) as conn:
-        url = f"/api/v1/users/{user_id}/avatar?v={int(time.time())}"  # ?v memecah cache browser
-        if not conn.execute("UPDATE users SET avatar_url = %s WHERE id = %s RETURNING id", (url, user_id)).fetchone():
-            raise HTTPException(404, "Pengguna tidak ditemukan")
-        s3().put_object(S3_BUCKET, key, io.BytesIO(buf.getvalue()), buf.tell(), content_type="image/jpeg")
+        conn.execute("UPDATE users SET avatar_url = %s WHERE id = %s", (url, saya.id))
+        s3().put_object(S3_BUCKET, f"avatar/{saya.id}.jpg", io.BytesIO(buf.getvalue()), buf.tell(),
+                        content_type="image/jpeg")
+        audit(conn, request, saya.id, "profil.avatar")
     return {"avatar_url": url}
+
+
+@app.get("/v1/me/reports")
+def laporan_saya(limit: int = Query(100, ge=1, le=500), saya: Saya = Depends(wajib_login)):
+    return _daftar_laporan(limit, user_id=saya.id)
+
+
+@app.get("/v1/users/{user_id}")
+def profil_publik(user_id: uuid.UUID):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        u = conn.execute("SELECT * FROM (" + PENGGUNA_SQL + ") p WHERE id = %s", (user_id,)).fetchone()
+    if not u or not u["show_name"]:
+        raise HTTPException(404, "Pengguna tidak ditemukan")  # pengguna anonim tidak punya profil publik
+    return _publik(u)
 
 
 @app.get("/v1/users/{user_id}/avatar")
@@ -572,3 +642,93 @@ def avatar_pengguna(user_id: uuid.UUID):
     finally:
         resp.close()
         resp.release_conn()
+
+
+# ---------- verifikasi relawan ----------
+
+
+@app.get("/v1/verifikasi")
+def antrean_verifikasi(limit: int = Query(50, ge=1, le=200), saya: Saya = Depends(butuh_peran(*RELAWAN_KE_ATAS))):
+    """Laporan yang menunggu verifikasi, terlama dulu; laporan milik sendiri tidak ditampilkan."""
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        return conn.execute(
+            LAPORAN_SQL + "WHERE r.status = 'verifikasi' AND r.user_id IS DISTINCT FROM %s "
+            "ORDER BY r.created_at LIMIT %s",
+            (saya.id, limit),
+        ).fetchall()
+
+
+class Verifikasi(BaseModel):
+    keputusan: Literal["setuju", "tolak"]
+    # kondisi final menurut relawan (menggantikan tanda pelapor); kosong = pertahankan temuan yang ada
+    kondisi: list[str] | None = None
+    catatan: str | None = Field(None, max_length=300)
+
+
+@app.post("/v1/reports/{report_id}/verifikasi")
+def verifikasi_laporan(
+    report_id: uuid.UUID, body: Verifikasi, request: Request, saya: Saya = Depends(butuh_peran(*RELAWAN_KE_ATAS))
+):
+    if body.kondisi and set(body.kondisi) - KONDISI_PELAPOR:
+        raise HTTPException(422, "Kondisi tidak dikenal")
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute("SELECT user_id, status FROM reports WHERE id = %s", (report_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Laporan tidak ditemukan")
+        if row[0] == saya.id:
+            raise HTTPException(403, "Tidak bisa memverifikasi laporan sendiri")
+        if row[1] != "verifikasi":
+            raise HTTPException(409, "Laporan ini tidak sedang menunggu verifikasi")
+        # catat keputusan per temuan (dipakai untuk "akurasi laporan" pelapor)
+        conn.execute(
+            "INSERT INTO verifications (finding_id, user_id, keputusan, label_koreksi) "
+            "SELECT f.id, %s, %s, %s FROM findings f JOIN images i ON i.id = f.image_id WHERE i.report_id = %s",
+            (saya.id, "benar" if body.keputusan == "setuju" else "salah", body.catatan, report_id),
+        )
+        audit(conn, request, saya.id, "laporan.verifikasi", str(report_id), keputusan=body.keputusan,
+              kondisi=body.kondisi)
+    # penilaian ulang (skor, penilaian, status, skor ruas, poin) dihitung worker yang memegang rumus skor
+    try:
+        hasil = celery.send_task(
+            "verifikasi_laporan", args=[str(report_id), body.keputusan, body.kondisi]
+        ).get(timeout=20)
+    except Exception:  # noqa: BLE001 - worker mati/timeout
+        raise HTTPException(503, "Verifikasi tercatat, tetapi penilaian ulang belum selesai. Coba muat ulang.") from None
+    return hasil
+
+
+# ---------- admin ----------
+
+
+@app.get("/v1/admin/audit")
+def log_audit(limit: int = Query(100, ge=1, le=500), saya: Saya = Depends(butuh_peran(*ADMIN_KE_ATAS))):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        return conn.execute(
+            "SELECT a.id, a.aksi, a.target, a.ip, a.perangkat, a.detail, a.waktu, u.email "
+            "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.waktu DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+
+
+@app.get("/v1/admin/users")
+def daftar_pengguna(saya: Saya = Depends(butuh_peran(*ADMIN_KE_ATAS))):
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        return conn.execute(
+            "SELECT id, email, full_name, role, total_reports, created_at FROM users ORDER BY created_at"
+        ).fetchall()
+
+
+class UbahPeran(BaseModel):
+    role: Literal[PERAN]  # type: ignore[valid-type]
+
+
+@app.patch("/v1/admin/users/{user_id}/role")
+def ubah_peran(user_id: uuid.UUID, body: UbahPeran, request: Request,
+               saya: Saya = Depends(butuh_peran("super_admin"))):
+    if user_id == saya.id:
+        raise HTTPException(409, "Tidak bisa mengubah peran sendiri")
+    with psycopg.connect(DATABASE_URL) as conn:
+        if not conn.execute("UPDATE users SET role = %s WHERE id = %s", (body.role, user_id)).rowcount:
+            raise HTTPException(404, "Pengguna tidak ditemukan")
+        audit(conn, request, saya.id, "admin.ubah_peran", str(user_id), role=body.role)
+    return {"id": user_id, "role": body.role}

@@ -12,7 +12,11 @@ API_PORT ?= 8000
 POSTGRES_PASSWORD ?= jalurkita
 MINIO_USER ?= jalurkita
 MINIO_PASSWORD ?= jalurkita123
+COOKIE_SECURE ?= false
 export DB_PORT REDIS_PORT MINIO_PORT MINIO_CONSOLE_PORT API_PORT POSTGRES_PASSWORD MINIO_USER MINIO_PASSWORD
+export JWT_SECRET COOKIE_SECURE
+# API lokal selalu di belakang proxy Next (/api), jadi IP klien dibaca dari X-Forwarded-For
+export TRUST_PROXY := true
 
 VENV := .venv
 PY := $(VENV)/bin/python
@@ -31,7 +35,7 @@ export S3_SECRET_KEY := $(MINIO_PASSWORD)
 export MODEL_DIR := $(CURDIR)/ml/models
 export API_URL := http://localhost:$(API_PORT)
 
-.PHONY: help setup models run up down logs infra migrate api worker web test import-osm seed rescore dataset-buahbatu clean
+.PHONY: help setup models run up down logs infra migrate api worker web test import-osm seed rescore dedup dataset-buahbatu clean
 
 help: ## daftar perintah
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -40,6 +44,7 @@ setup: .env $(VENV) frontend/node_modules models ## sekali di awal: .env, venv P
 
 .env:
 	cp .env.example .env
+	sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$$(openssl rand -hex 32)/" .env
 	@echo ">> .env dibuat; ganti password sebelum dipakai di server"
 
 $(VENV): backend/requirements*.txt worker/requirements*.txt scripts/requirements.txt
@@ -101,6 +106,9 @@ import-osm: $(VENV) ## impor ruas OSM: KOTA=... dan TEMPAT="..." atau BBOX=...
 
 dataset-buahbatu: $(VENV) ## unduh foto Mapillary sekitar Buahbatu ke ml/data/raw (butuh MAPILLARY_TOKEN)
 	$(PY) scripts/dataset_mapillary.py $(if $(MAKS),--maks $(MAKS))
+
+dedup: $(VENV) ## gabungkan laporan duplikat lama (dry-run; TERAPKAN=1 untuk menjalankan)
+	$(PY) scripts/gabung_duplikat.py $(if $(TERAPKAN),--terapkan)
 
 rescore: $(VENV) ## hitung ulang skor laporan, ruas, dan poin dengan rumus scoring.py terbaru
 	$(PY) scripts/hitung_ulang_skor.py
