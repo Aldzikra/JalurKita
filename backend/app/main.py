@@ -138,7 +138,7 @@ def buat_laporan(
     path = f"s3://{S3_BUCKET}/{key}"
     # ponytail: koneksi per request, ganti psycopg_pool bila throughput jadi masalah
     with psycopg.connect(DATABASE_URL) as conn:
-        if lama := laporan_serupa(conn, lon, lat, hash_foto):
+        if lama := laporan_serupa(conn, lon, lat, hash_foto, road_name):
             # duplikat: foto tidak disimpan sama sekali, cukup dicatat sebagai konfirmasi warga
             # laporan ulang milik sendiri tidak menambah validasi; dari warga lain dicatat sekali per orang
             conn.execute(
@@ -223,11 +223,12 @@ def phash(data: bytes) -> int | None:
     return bit - (1 << 64) if bit >= 1 << 63 else bit  # BIGINT bertanda
 
 
-def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float, hash_foto: int | None = None) -> uuid.UUID | None:
-    """Duplikat bila (≤ 15 m & < 30 menit) atau (foto mirip menurut dHash & ≤ 100 m & < 7 hari)."""
+def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float, hash_foto: int | None = None, road_name: str | None = None) -> uuid.UUID | None:
+    """Duplikat bila (≤ 15 m & < 30 menit & jalan sama) atau (foto mirip & ≤ 100 m & < 7 hari)."""
+    # Tambahkan pengecekan road_name: hanya duplikat jika jalan juga sama
     row = conn.execute(
         "WITH t AS (SELECT ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography g) "
-        "SELECT r.id FROM reports r, t WHERE r.status NOT IN ('failed', 'ditolak') AND ("
+        "SELECT r.id FROM reports r, t WHERE r.status NOT IN ('failed', 'ditolak') AND r.road_name IS NOT DISTINCT FROM %(rn)s AND ("
         " (r.created_at > now() - make_interval(mins => %(m)s) AND ST_DWithin(r.geom::geography, t.g, %(r)s))"
         " OR (%(h)s::bigint IS NOT NULL AND r.phash IS NOT NULL"
         "     AND bit_count((r.phash # %(h)s::bigint)::bit(64)) <= %(hmax)s"
@@ -235,7 +236,7 @@ def laporan_serupa(conn: psycopg.Connection, lon: float, lat: float, hash_foto: 
         "     AND ST_DWithin(r.geom::geography, t.g, %(hr)s))"
         ") ORDER BY r.created_at DESC LIMIT 1",
         {"m": DUPLIKAT_MENIT, "lon": lon, "lat": lat, "r": DUPLIKAT_RADIUS_M, "h": hash_foto,
-         "hmax": DUPLIKAT_HASH_MAKS, "hari": DUPLIKAT_HASH_HARI, "hr": DUPLIKAT_HASH_RADIUS_M},
+         "hmax": DUPLIKAT_HASH_MAKS, "hari": DUPLIKAT_HASH_HARI, "hr": DUPLIKAT_HASH_RADIUS_M, "rn": road_name or ""},
     ).fetchone()
     return row[0] if row else None
 

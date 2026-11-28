@@ -163,13 +163,10 @@ def beri_notif(conn: psycopg.Connection, report_id: str, jenis: str, isi: str) -
     )
 
 
-def status_akhir(temuan: list[dict], bisa_dinilai: bool) -> str:
-    """'verifikasi' bila belum bisa dinilai, ada label pelapor, atau deteksi AI berkeyakinan rendah."""
-    perlu_tinjau = not bisa_dinilai or any(
-        t.get("sumber") == "pelapor" or (not t.get("terverifikasi") and t["confidence"] < CONF_VERIFIKASI)
-        for t in temuan
-    )
-    return "verifikasi" if perlu_tinjau else "done"
+def status_akhir(temuan: list[dict], bisa_dinilai: bool = True) -> str:
+    """'done' bila tidak ada kondisi khusus (dahulu: menunggu verifikasi jika AI low confidence).
+    Karena admin verification dibuang, status selalu 'done' setelah proses selesai."""
+    return "done"
 
 
 def simpan_hasil(

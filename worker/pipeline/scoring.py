@@ -210,3 +210,20 @@ def rincian(temuan: list[Temuan]) -> dict:
             for t in temuan
         ],
     }
+
+def skor_umum_dari_profil(temuan: list[Temuan]) -> float:
+    """Rerata skor dari tiga profil utama (kursi roda, tunanetra, lansia).
+    Mengabaikan profil 'umum' yang merupakan profil umum.
+    Ini FUNGSI UTAMA yang digunakan sebagai skor laporan."""
+    profil_utama = ["kursi_roda", "tunanetra", "lansia"]
+    skor = skor_semua_profil(temuan)
+    valid = [skor[p] for p in profil_utama if p in skor]
+    if not valid:
+        return 0.0
+    return round(sum(valid) / len(valid), 1)
+
+# Fungsi bantuan untuk mendapatkan skor dari laporan
+def ambil_skor_dari_laporan(laporan: dict) -> float:
+    """Ambil temuan dari data laporan dan hitung skor umum."""
+    temuan = laporan.get("temuan", [])
+    return skor_umum_dari_profil(temuan)

@@ -94,7 +94,7 @@ export default function UploadPage() {
       } else if (!res.ok) {
         setError(body.detail ?? `Gagal mengirim laporan (${res.status}).`);
       } else {
-        router.push(`/laporan/${body.report_id}?baru=1`); // halaman analisis mengikuti status secara langsung
+        router.push(`/?baru=1`); // ke halaman home setelah laporan terkirim
         return;
       }
     } catch {

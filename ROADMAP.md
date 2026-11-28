@@ -1,6 +1,6 @@
 # Roadmap JalurKita
 
-Terakhir diperbarui: 2026-11-27 · Fase aktif: **Fase 1, Data dan model**
+Terakhir diperbarui: 2026-11-28 · Fase aktif: **Fase 1, Data dan model** (review fase 4 selesai: scoring, navigasi, duplikat, leaderboard, statistik)
 
 Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 
@@ -67,3 +67,4 @@ Status: ⬜ belum · 🟨 berjalan · ✅ selesai · ⛔ terblokir
 | 2026-11-28 | Review fase 2: skoring direvisi (skor per foto, ruas = rata-rata 5 laporan, profil `umum`, bobot konstruksi/sampah, laporan tanpa model/label = menunggu penilaian; migrasi 003, `make rescore`); halaman detail `/laporan/[id]`; hapus laporan oleh pemilik; input nama jalan + tanda kondisi oleh pelapor; peta menampilkan titik laporan, default pejalan kaki umum; perbaikan bug polling unggah (StrictMode) |
 | 2026-11-28 | Review fase 3: cegah duplikat (15 m / 30 menit → konfirmasi), status 4 tahap (`verifikasi`), penilaian Aman / Perlu Perhatian / Sulit Diakses / Tidak Layak + alasan dan kondisi sulit diakses baru, halaman hasil analisis (foto + bbox, skor, stepper), halaman profil (foto, username, bio, privasi, notifikasi, statistik, pencapaian, riwayat), lapisan desain MD3 + navigation bar mobile; migrasi 004 |
 | 2026-11-28 | Review fase 3b: JWT auth (register/login/refresh rotasi/logout/logout-all, Argon2id, sesi per perangkat, RBAC 4 peran, middleware, `/v1/me`, audit log, rate limit & brute force login, security headers, CORS), identitas tidak lagi dari browser; duplikat dengan perceptual hash (`make dedup` untuk data lama); verifikasi relawan + status `ditolak`; detail penilaian skor; halaman masuk/daftar/lupa & reset (placeholder)/sesi/verifikasi/admin; migrasi 005 |
+| 2026-11-28 | Fix fase 4: skor umum dari rerata 3 profil (kursi roda/tunanetra/lansia), navigasi laporan ke home, batalkan verifikasi admin, duplikat road name (Gasibu vs Asia Afrika), kosongkan leaderboard jika tidak ada data, tambah bar chart kuning di statistik |

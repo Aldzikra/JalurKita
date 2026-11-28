@@ -554,6 +554,10 @@ export default function StatisticsPage() {
               <DistribusiHambatan d={d} />
             </Reveal>
             <Reveal className="card stats-card">
+              <h2 className="chart-title">Distribusi penilaian</h2>
+              <SebaranPenilaian d={d} />
+            </Reveal>
+            <Reveal className="card stats-card">
               <div className="chart-head">
                 <h2 className="chart-title">
                   Tren {bulanan ? "12 bulan" : "12 minggu"} terakhir
