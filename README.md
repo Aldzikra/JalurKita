@@ -19,13 +19,72 @@ mobile/     aplikasi warga (Flutter) — belum dibuat
 ## Menjalankan
 
 ```bash
+# 1. Salin file env dan isi kunci yang diperlukan
 cp .env.example .env
+
+# 2. Jalankan seluruh stack (DB, Redis, MinIO, API, Worker, Web)
 docker compose up --build
+# atau singkatnya: make run
+
+# 3. Cek API hidup
 curl http://localhost:8000/health
-curl -F foto=@contoh.jpg -F lat=-6.2 -F lon=106.8 http://localhost:8000/v1/reports
+
+# 4. Login ke sistem (gunakan akun demo di bawah)
+#    - Buka http://localhost:3000 (dashboard)
+#    - Atau login API: POST /v1/auth/login
 ```
 
-Dokumentasi API: http://localhost:8000/docs
+### Akun Demo
+
+| Email | Peran | Kata Sandi |
+|-------|-------|-----------|
+| aldzikra@jalurkita.test | super_admin | demo-jalurkita-2026 |
+| budi@jalurkita.test | volunteer | demo-jalurkita-2026 |
+
+### Perintah Praktis
+
+| Perintah | Deskripsi |
+|----------|-----------|
+| `make setup` | Install dependensi backend, frontend, dan environment |
+| `make run` | Jalankan stack Docker (default) |
+| `make auth` | Sistem login via JWT (buka http://localhost:3000) |
+| `make dedup TERAPKAN=1` | Gabungkan laporan duplikat (radius 15m + 30 menit) |
+| `make admin` | Akses halaman admin super_admin |
+| `make test` | Jalankan tes worker + backend + typecheck frontend |
+| `make migrate` | Apply migrasi database yang terungguh-abad |
+| `make health` | Cek kesehatan layanan API |
+
+### Alur Kerja Lengkap
+
+1. **Setup**: `make setup`
+2. **Jalankan**: `make run` (memulai db, redis, minio, api, worker, web)
+3. **Login**: `make auth` atau buka http://localhost:3000
+4. **Coba lapor**: Gunakan form unggah di dashboard, isi foto, lokasi, kondisi
+5. **Cek hasil**: Buka halaman /laporan/[id] untuk melihat hasil AI + skor
+6. **Cek skor**: Rerata dari 3 profil (kursi roda, tunanetra, lansia)
+7. **Cek duplikat**: Jalankan `make dedup TERAPKAN=1` untuk data lama
+8. **Akses admin**: `make admin` untuk verifikasi relawan dan dashboard prioritas
+
+### Stop Proyek
+```bash
+docker compose down
+# atau
+make stop
+```
+
+### Struktur direktori utama
+
+```
+docs/        riset literatur, catatan, ide, dokumen perancangan
+backend/      API gateway (FastAPI) — JWT auth, scoring, dashboard
+worker/       Celery worker: pipeline CV (anonimisasi + segmentasi + deteksi) + scoring
+ml/           konfigurasi dataset dan skrip pelatihan YOLO → ONNX
+db/           skema PostgreSQL + PostGIS (geom dari lat/lon)
+frontend/     dashboard pemda (Next.js + MapLibre) — peta, statistik, laporan
+mobile/       aplikasi warga (Flutter) — belum dibuat
+```
+
+Dokumentasi API lengkap: http://localhost:8000/docs
 
 ## Tes
 
