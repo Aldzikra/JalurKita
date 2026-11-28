@@ -6,8 +6,6 @@
 
 **JalurKita** is a SaaS + multi-tenant API platform that audits sidewalk accessibility from photos. The workflow is: **photo + GPS → blur faces/plates → sidewalk segmentation → YOLO object detection → free width → map-matching to OSM routes → disability profile score per route → municipal dashboard, public API, routing.**
 
-**Target:** Hackathon and GEMASTIK 2027 (Smart City). Current priority = **MVP end-to-end**, not full feature set.
-
 ## Architecture
 
 ```text
@@ -204,26 +202,12 @@ scripts/             Helper scripts
 - **Mobile:** Flutter (planned, not yet created)
 - **DevOps:** Docker Compose, Makefile commands, pytest for testing
 
-## Development Roadmap
-
-| Phase | Status | Target |
-|-------|--------|--------|
-| 1. Data & Model | ✅ Complete | Dec 2026 - Jan 2027 |
-| 2. Core Service | ✅ Complete | Feb - Mar 2027 |
-| 3. Hackathon + Pilot | ✅ Complete | Apr - May 2027 |
-| 4. GEMASTIK 2027 | ✅ Complete | Jun - Jul 2027 |
-
 **Last updated:** 2026-11-29
 
 ## License
 
 This project is licensed under the MIT License - see the `LICENSE` file for details.
 
-## Contact
-
-- **Project:** JalurKita
-- **GEMASTIK 2027:** Smart City category
-- **Hackathon:** Final year project for accessibility innovation
 
 ---
 
